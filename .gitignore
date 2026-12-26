@@ -1,0 +1,5 @@
+build/
+.vs/
+*.apk
+*.sav
+pages_summary.txt
