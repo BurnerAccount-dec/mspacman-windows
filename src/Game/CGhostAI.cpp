@@ -2,6 +2,8 @@
 #include "Game/CGhostAI.h"
 #include "Game/CBridge.h"
 #include "Game/CProgressData.h"
+#include "Mods/Effects.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include "NamcoWorksApi/Math/Utils.h"
 #include <cstring>
@@ -247,6 +249,26 @@ void CGhostAI::GhostExitHomeAction()
     m_eHome = HOME_LEFT;
 }
 
+// new: into another cell of the maze, to go on from there. False when it cannot be there.
+bool CGhostAI::PlaceAt(CMaze::Point tile)
+{
+    if (!CanGetUpdate() || m_eDead != DEAD_NOT || m_eHome != HOME_LEFT || m_pMaze->IsThisTileAWall(tile.x, tile.y))
+        return false;
+    int way = m_nDirection;
+    for (int i = 0; i < 4 && m_pMaze->IsThisTileAWall(tile.x + CMaze::GetStep(way).x, tile.y + CMaze::GetStep(way).y); i++)
+        way = (way + 1) % 4;
+    // just past the middle, so that it can always turn round to where it was put
+    m_nDirection = way;
+    m_Step = CMaze::GetStep(way);
+    m_Tile = tile;
+    m_Next = { tile.x + m_Step.x, tile.y + m_Step.y };
+    m_nX = tile.x * 8 + 4 + m_Step.x;
+    m_nY = tile.y * 8 + 4 + m_Step.y;
+    SetNextDirection(m_pMaze->CalcRandomPath(m_Next, way));
+    m_bTurnRound = false;
+    return true;
+}
+
 // ---------------------------------------------------------------- drawing
 
 // 0x40c66c, with CMaze's SetGhostsColors (0x2c562c): blue turns to white and back before its time is over. The one just
@@ -263,9 +285,11 @@ void CGhostAI::Draw()
         return;
     CMaze::Point place = CMaze::WorldToScreenCoordinates(m_nX, m_nY);
     if (m_eDead == DEAD_NOT && settings->m_nKillPhase != 0 && settings->m_nKiller == m_nGhost + 1) {
-        bridge->m_pGameLoop->DrawScore(place.x, place.y, CProgressData::GetInstance()->m_GhostScores[settings->m_nGhostsEaten - 1], CGameLoop::DIGITS_BLUE);
+        bridge->m_pGameLoop->DrawScore(place.x, place.y, Scripts::m_nCaughtPoints, CGameLoop::DIGITS_BLUE);
         return;
     }
+    if (m_eDead == DEAD_NOT && !m_bPanic && Effects::DrawDisguise(m_nGhost, m_nNextDirection, settings->m_nGhostFrame, place.x, place.y))
+        return;
     std::string name;
     if (m_eDead != DEAD_NOT) {
         name = std::string("EYES_") + directions[m_nNextDirection];

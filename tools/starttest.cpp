@@ -6,6 +6,7 @@
 // demo, going on with a game that was left, the question before leaving, and shutting down. The picks and the font sizes are the ones the game's own code gives. It is apart from apktest because the game has to start in a program
 // where nothing ran before.
 #include "GLRecorder.h"
+#include "Play.h"
 #include "Game/Achievements.h"
 #include "Game/AchievementsWidget.h"
 #include "Game/App.h"
@@ -64,13 +65,6 @@
 using NamcoWorks::System::Kernel::Root;
 using NamcoWorksApi::Types::String;
 
-// a frame of 16 ms, whatever the clock says
-static void Frame()
-{
-    Root::ResumeOneFrame();
-    Root::Tick();
-}
-
 static bool Shows(NamcoWorks::System::Reflection::ClassDesc *kind)
 {
     PacManTEAPP *game = PacManTEWindow::GetInstance()->GetGameInstance();
@@ -87,15 +81,6 @@ static unsigned int Picks(ResourcesPool *pool, int width, int height)
         hash = (hash ^ (unsigned int)(picked + 2)) * 0x01000193u;
     }
     return hash;
-}
-
-static int failures = 0;
-
-static void check(bool ok, const char *what)
-{
-    printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
-    if (!ok)
-        failures++;
 }
 
 // the title page's logo and text are inside its border, the text under the logo unless the page is wide
@@ -242,22 +227,6 @@ static void Touch(NamcoWorks::Grin::Widget *button)
         Frame();
 }
 
-static bool alone = true;       // without monsters and fruits
-
-// the page's game goes on for a time, by frames of 1/60 of a second
-static void Play(int milliseconds)
-{
-    for (int time = 0; time < milliseconds; time += 16) {
-        if (alone) {
-            CStageData::GetInstance()->m_nGhosts = 0;
-            CBridge::GetInstance()->m_Settings.m_uFruitsShown = ~0u;
-        }
-        SoundLoader::GetInstance()->PreUpdate(16);
-        CBridge::GetInstance()->OnUpdate(16);
-        SoundLoader::GetInstance()->PostUpdate();
-    }
-}
-
 static void Arrow(int direction)
 {
     static const int keys[4] = {0x427, 0x428, 0x425, 0x426};
@@ -276,43 +245,6 @@ static void Swipe(int x, int y, int dx, int dy)
     }
     appTouch((float)(x + dx), (float)(y + dy), 0, 1);
     Frame();
-}
-
-// the first turn on the shortest way from a cell of the map to a pellet, by the tunnels too; -1 for no pellet left
-static int WayToPellet(CMaze &maze, int start)
-{
-    std::vector<int> way(CGameSettings::MAP_SIZE, -1);
-    std::vector<int> next(1, start);
-    for (size_t i = 0; i < next.size(); i++) {
-        CMaze::Point tile = CMaze::VRAM2TilePos(next[i]);
-        for (int direction = 0; direction < 4; direction++) {
-            static const int steps[4][2] = {{-1, 0}, {0, 1}, {1, 0}, {0, -1}};
-            int index = CMaze::TilePos2VRAM(tile.x + steps[direction][0], tile.y + steps[direction][1]);
-            if (index == start || way[(size_t)index] != -1 || maze.m_pSettings->m_Vram[index] == CProgressData::TILE_WALL)
-                continue;
-            way[(size_t)index] = i == 0 ? direction : way[(size_t)next[i]];
-            if (CProgressData::IsPellet(maze.m_pSettings->m_Vram[index]))
-                return way[(size_t)index];
-            next.push_back(index);
-        }
-    }
-    return -1;
-}
-
-// a stage is played by steering her to the nearest pellet, time and again. False when it takes over ten minutes.
-static bool EatAll(CGameSettings &game, CMaze &maze)
-{
-    static const int keys[4] = {CBridge::KEY_RIGHT, CBridge::KEY_DOWN, CBridge::KEY_LEFT, CBridge::KEY_UP};
-    CBridge *bridge = CBridge::GetInstance();
-    for (int frame = 0; frame < 36000 && game.m_nState == CGameLoop::STATE_PLAYING; frame++) {
-        int way = WayToPellet(maze, game.m_Puckman.m_nIndex);
-        if (way != -1)
-            bridge->HandleNonTouch((unsigned int)keys[way]);
-        Play(16);
-        if (maze.m_pSettings->m_Vram[game.m_Puckman.m_nIndex] == CProgressData::TILE_WALL)
-            return false;
-    }
-    return game.m_nPelletsEaten == game.m_nPellets;
 }
 
 // a new game in the first stage, up to where it can be played

@@ -10,9 +10,12 @@ JSONValue::JSONValue() : m_eType(TYPE_NULL), m_fNumber(0.0)
 {
 }
 
-bool JSONValue::Parse(const char *text, JSONValue &value)
+bool JSONValue::Parse(const char *text, JSONValue &value, const char **end)
 {
-    return ParseValue(text, value);
+    bool parsed = ParseValue(text, value);
+    if (end != nullptr)
+        *end = text;
+    return parsed;
 }
 
 void JSONValue::SkipSpaces(const char *&text)

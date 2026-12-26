@@ -1,6 +1,7 @@
 // CProgressData, from libfmk.so (arm64). Addresses are Ghidra's (image base 0x100000).
 #include "Game/CProgressData.h"
 #include "Game/PacManTEWindow.h"
+#include "Mods/ModFolder.h"
 #include "NamcoWorks/System/IO/FileDescriptor.h"
 #include "NamcoWorks/System/Resources/ResourceData.h"
 #include "NamcoWorks/System/Resources/ResourceItem.h"
@@ -12,7 +13,7 @@ using NamcoWorks::System::Resources::ResourceItem;
 using NamcoWorks::System::Resources::ResourceManager;
 using NamcoWorksApi::Types::String;
 
-static const char FIRST_MAZE[] = "generic/mazes/mspacman_nbnr_01.xml";
+const char CProgressData::FIRST_MAZE[] = "generic/mazes/mspacman_nbnr_01.xml";
 
 CProgressData *CProgressData::m_pInstance;
 
@@ -45,8 +46,8 @@ void CProgressData::SetDefaultStageInfos()
     m_SpecialStages.clear();
 }
 
-// 0x41d104
-bool CProgressData::LoadProgressFromFile(const char *fileName)
+// 0x41d104. (New: the file's text can be had, too.)
+bool CProgressData::LoadProgressFromFile(const char *fileName, std::string *copy)
 {
     ResourceManager *resources = ResourceManager::m_pKernelModuleInst;
     if (resources == nullptr)
@@ -57,6 +58,8 @@ bool CProgressData::LoadProgressFromFile(const char *fileName)
         return false;
     std::string text((char *)item->m_pData->m_pData, (size_t)item->m_pData->m_nDataSize);
     ParseProcessDataFile(text.c_str());
+    if (copy != nullptr)
+        *copy = text;
     return true;
 }
 
@@ -183,9 +186,12 @@ int CProgressData::GetStageID(int stage)
     return stage < m_nLoopStart ? stage : m_nLoopStart + (stage - m_nLoopStart) % looped;
 }
 
-// 0x32bbc0
+// 0x32bbc0. (New: the player's own mazes.)
 String CProgressData::GetMazeName(int stage)
 {
+    std::string name;
+    if (ModFolder::GetMazeName(stage, name))
+        return String(name.c_str());
     return m_Mazes[(size_t)GetStageID(stage)];
 }
 

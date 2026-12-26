@@ -10,6 +10,7 @@
 #include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include "NamcoWorks/System/Rendering/Renderer.h"
 #include "NamcoWorksApi/Math/Utils.h"
@@ -235,7 +236,7 @@ void CMaze::DrawPlayerPellets()
 void CMaze::SavePelletsConfiguration()
 {
     for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
-        if (CProgressData::IsPellet(m_Map[i]))
+        if (m_Map[i] != CProgressData::TILE_WALL)      // scripts can put pellets on any road
             m_pSettings->m_PlayerPellets[i] = m_pSettings->m_Vram[i];
     }
 }
@@ -433,6 +434,7 @@ void CMaze::Run(int ticks)
     UpdatePowerPelletState(ticks);
     UpdateSiren();
     m_pSettings->m_pFruit->CheckDisplayFruit();
+    Scripts::OnFrame(ticks);
 }
 
 // part of 0x32cc98: a step of the game
@@ -527,7 +529,7 @@ void CMaze::CheckGhostHits()
         puckman.m_bDead = !ghost.m_bPanic;
         if (ghost.m_bPanic) {
             const std::vector<int> &scores = CProgressData::GetInstance()->m_GhostScores;
-            UpdateScore(scores[(size_t)m_pSettings->m_nGhostsEaten]);
+            UpdateScore(Scripts::OnMonsterCaught(i, scores[(size_t)m_pSettings->m_nGhostsEaten]));
             m_pSettings->m_nGhostsEaten = m_pSettings->m_nGhostsEaten + 1;
             if (1 < m_pSettings->m_nGhostsEaten)
                 m_pSettings->m_nGhostRun = m_pSettings->m_nGhostRun + 1;

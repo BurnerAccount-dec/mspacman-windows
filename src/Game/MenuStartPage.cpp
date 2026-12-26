@@ -3,6 +3,7 @@
 #include "Game/GamePage.h"
 #include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
+#include "Mods/ModFolder.h"
 #include "NamcoWorks/System/Reflection/ClassLibrary.h"
 
 using NamcoWorks::Grin::Widget;
@@ -11,12 +12,18 @@ using NamcoWorks::System::Reflection::ClassLibrary;
 
 ClassDesc *MenuStartPage::CD;
 
+// new: with mods all stages can be chosen, to try them
+static int GetHighestLevel()
+{
+    return ModFolder::IsOpen() ? 255 : PacManTEWindow::DecodeValue(PacManTEWindow::GetInstance()->GetMaxUnlockedLevel());
+}
+
 // 0x3d76a4: the stage played last, or the highest one reached
 MenuStartPage::MenuStartPage() : m_nLevel(1), m_pLevel(nullptr)
 {
     PacManTEWindow *window = PacManTEWindow::GetInstance();
     int current = PacManTEWindow::DecodeValue(window->GetCurrentLevel());
-    int highest = PacManTEWindow::DecodeValue(window->GetMaxUnlockedLevel());
+    int highest = GetHighestLevel();
     m_nLevel = (current < highest ? current : highest) + 1;
 }
 
@@ -65,7 +72,7 @@ void MenuStartPage::CreateMenu()
     AddOptionsMenuButton("apple", "DIFFICULTY",
         {{"EASY", ACTION_EASY}, {"NORMAL", ACTION_NORMAL}, {"ORIGINAL", ACTION_ORIGINAL}}, window->GetDifficultyMode(), 1, 1);
     m_pLevel = AddNumericMenuButton("orange", "LEVEL_SELECT", ACTION_LEVEL,
-                                    PacManTEWindow::DecodeValue(window->GetMaxUnlockedLevel()) + 1, 2, 2);
+                                    GetHighestLevel() + 1, 2, 2);
     m_pLevel->SetCustomMenuButtonCurrentOption(m_nLevel);
     AddSimpleMenuButton("blinky", "BACK", ACTION_BACK, 3, 3);
 

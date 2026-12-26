@@ -18,7 +18,8 @@ public:
     std::vector<std::pair<std::string, JSONValue>> m_Items;     // an array's have no names
 
     JSONValue();
-    static bool Parse(const char *text, JSONValue &value);      // false when it is not JSON; what follows it is ignored
+    // false when it is not JSON; what follows it is ignored. (New: the end is where reading it came to.)
+    static bool Parse(const char *text, JSONValue &value, const char **end = nullptr);
     const JSONValue *GetItem(const char *name) const;           // upper and lower case are the same; null for none
     int GetInt(const char *name, int missing) const;
     bool GetBool(const char *name, bool missing) const;         // from the texts "TRUE" and "FALSE"

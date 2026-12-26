@@ -83,9 +83,21 @@ void CFruitAI::GhostMoveInNormalState()
     SetNextDirection(m_pMaze->CalcPath(m_Next, m_nNextDirection, m_Waypoints[m_nWaypoint], true, nullptr));
 }
 
-// 0x2fd670: once for each of the stage's numbers of pellets, when so many are eaten. It comes in at one end of a tunnel, and
-// leaves at one, any of them: below the nest at its right, above it at its left, below it again, and out.
+// 0x2fd670, with Appear: once for each of the stage's numbers of pellets, when so many are eaten
 void CFruitAI::CheckDisplayFruit()
+{
+    CGameSettings *settings = m_pMaze->m_pSettings;
+    const std::vector<int> &shownAfter = CProgressData::GetInstance()->GetStage(settings->m_nLevel).m_FruitShownAfter;
+    size_t i = 0;
+    while (i < shownAfter.size() && (shownAfter[i] != settings->m_nPelletsEaten || (settings->m_uFruitsShown >> i & 1) != 0))
+        i++;
+    if (i < shownAfter.size() && Appear())
+        settings->m_uFruitsShown |= 1u << i;
+}
+
+// part of 0x2fd670: It comes in at one end of a tunnel, and leaves at one, any of them: below the nest at its right, above it at
+// its left, below it again, and out. False when it cannot come now.
+bool CFruitAI::Appear()
 {
     // by the direction it comes in
     static const CMaze::Point tiles[4] = {{2, 0}, {0, 0}, {0, 0}, {0, 2}};      // 0x4afd20, 0x4afd40
@@ -94,14 +106,7 @@ void CFruitAI::CheckDisplayFruit()
     CGameSettings *settings = m_pMaze->m_pSettings;
     const std::vector<CMaze::Tunnel> &tunnels = m_pMaze->m_Tunnels;
     if (settings->m_Puckman.m_bDead || settings->m_bFruitShown || tunnels.empty())
-        return;
-    const std::vector<int> &shownAfter = CProgressData::GetInstance()->GetStage(settings->m_nLevel).m_FruitShownAfter;
-    size_t i = 0;
-    while (i < shownAfter.size() && (shownAfter[i] != settings->m_nPelletsEaten || (settings->m_uFruitsShown >> i & 1) != 0))
-        i++;
-    if (i == shownAfter.size())
-        return;
-    settings->m_uFruitsShown |= 1u << i;
+        return false;
     m_nWaypoint = 0;
     const CMaze::Tunnel &in = tunnels[(size_t)NamcoWorksApi::Math::Rand::GenInt((int)tunnels.size())];
     const CMaze::Tunnel &out = tunnels[(size_t)NamcoWorksApi::Math::Rand::GenInt((int)tunnels.size())];
@@ -118,6 +123,7 @@ void CFruitAI::CheckDisplayFruit()
     m_Waypoints[3] = { out.m_Tile.x + exits[out.m_nDirection].x, out.m_Tile.y + exits[out.m_nDirection].y };
     CBridge::GetInstance()->m_pGameLoop->InitFruitDataForTheCurrentStage();
     settings->m_bFruitShown = true;
+    return true;
 }
 
 // 0x40a1e4

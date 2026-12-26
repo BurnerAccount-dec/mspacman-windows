@@ -1,12 +1,14 @@
 // The Windows program: a window with an OpenGL context, in place of the Android build's main, mainGLSurfaceView and
 // mainRenderer classes.
 //
-//   mspacman.exe ["Ms. Pac-Man.apk"] [width height]
+//   mspacman.exe ["Ms. Pac-Man.apk"] [width height] [--write-mazes]
 //
 // When the .apk is not given it is looked for next to the program, in the current folder, where it was the last time and in the
-// Downloads folder; after that the player is asked for it.
+// Downloads folder; after that the player is asked for it. A folder "mods" next to the program changes the game (Mods/ModFolder.h);
+// --write-mazes puts the game's own mazes into it, as a start for new ones.
 #include "Game/App.h"
 #include "Game/PacManTEWindow.h"
+#include "Mods/ModFolder.h"
 #include "NamcoWorks/Grin/InputEvents.h"
 #include "NamcoWorks/System/Configuration/DeviceProfile.h"
 #include "NamcoWorks/System/Kernel/Root.h"
@@ -27,6 +29,7 @@ using NamcoWorks::System::Kernel::Root;
 
 static const char APK_NAME[] = "Ms. Pac-Man.apk";
 static const char WINDOW_TITLE[] = "Ms. PAC-MAN";
+static const char WINDOW_TITLE_MODS[] = "Ms. PAC-MAN (with mods)";
 
 // the size the window opens at, when the screen has room for it: the game is for screens held upright
 static const int DEFAULT_WIDTH = 600;
@@ -240,12 +243,18 @@ static std::string AskForApk()
     return path;
 }
 
-static std::string FindApk()
+// with a separator at its end
+static std::string GetProgramFolder()
 {
     char program[MAX_PATH];
     GetModuleFileNameA(nullptr, program, MAX_PATH);
     std::string path(program);
-    const std::string places[] = { path.substr(0, path.find_last_of('\\') + 1) + APK_NAME, APK_NAME, GetLastApk(),
+    return path.substr(0, path.find_last_of('\\') + 1);
+}
+
+static std::string FindApk()
+{
+    const std::string places[] = { GetProgramFolder() + APK_NAME, APK_NAME, GetLastApk(),
                                    GetDownloadsFolder() + "\\" + APK_NAME };
     for (const std::string &place : places) {
         if (FileExists(place))
@@ -275,6 +284,8 @@ static void SetLanguage()
 
 int main(int argc, char **argv)
 {
+    bool writeMazes = 1 < argc && strcmp(argv[argc - 1], "--write-mazes") == 0;
+    argc = writeMazes ? argc - 1 : argc;
     std::string apk = 1 < argc ? argv[1] : FindApk();
     if (apk.empty())
         return 0;       // not chosen
@@ -293,12 +304,21 @@ int main(int argc, char **argv)
 
     NamcoWorks::System::Reflection::RegisterClasses();      // done as the library was loaded, in the game
     SetLanguage();
+    std::string mods = GetProgramFolder() + "mods";
+    if (ModFolder::Open(mods))
+        SetWindowTextA(window, WINDOW_TITLE_MODS);
     initApkManager(apk.c_str());
     RECT client;
     GetClientRect(window, &client);
     ShowWindow(window, SW_SHOW);
     appInit(client.right, client.bottom);
     s_bGameRunning = true;
+    if (writeMazes) {
+        if (ModFolder::WriteOriginals(mods))
+            MessageBoxA(window, ("The game's own mazes and stages are in " + mods + "\\originals now.").c_str(), WINDOW_TITLE, MB_OK);
+        else
+            ShowError(("The files could not be written to " + mods + "\\originals.").c_str());
+    }
 
     while (true) {
         MSG message;
@@ -319,5 +339,8 @@ int main(int argc, char **argv)
         GLES11::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         RunMain();
         SwapBuffers(device);
+        std::string errors = ModFolder::TakeErrors();
+        if (!errors.empty())
+            MessageBoxA(window, errors.c_str(), WINDOW_TITLE_MODS, MB_OK | MB_ICONWARNING);
     }
 }

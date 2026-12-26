@@ -5,6 +5,8 @@
 #include "Game/CProgressData.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Effects.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 
 // a pellet is heard for 20 frames. (The game counts the frames of the device; here it is always as at 60 a second.)
@@ -68,6 +70,17 @@ void CPuckmanAI::UpdateTile()
     m_nIndex = CMaze::TilePos2VRAM(tile.x, tile.y);
 }
 
+// new: to the middle of another cell of the maze. False when she cannot be there.
+bool CPuckmanAI::PlaceAt(int tileX, int tileY)
+{
+    if (m_bDead || m_pMaze->IsThisTileAWall(tileX, tileY))
+        return false;
+    m_nX = tileX * 8 + 4;
+    m_nY = tileY * 8 + 4;
+    UpdateTile();
+    return true;
+}
+
 // 0x2ccc90: the keys, and her mouth: moving, or half open at a wall
 void CPuckmanAI::RunSingleFrame(int ticks)
 {
@@ -118,6 +131,7 @@ void CPuckmanAI::RunDeadStates(int ticks)
         settings->m_bStageWithoutDeath = false;
         PacManTEWindow::GetInstance()->m_SaveData.m_uLivesLost++;
         settings->m_nState = CGameLoop::STATE_DEAD;
+        Scripts::OnLifeLost(settings->m_nLives);
         break;
     }
 }
@@ -220,6 +234,7 @@ void CPuckmanAI::CheckForEatedItems()
         if (settings->m_bFruitEaten)
             settings->m_nFruitRun = settings->m_nFruitRun + 1;
         settings->m_bFruitEaten = true;
+        settings->m_nFruitScore = Scripts::OnFruitEaten(settings->m_nFruitScore);
         m_pMaze->UpdateScore(settings->m_nFruitScore);
         settings->m_pFruit->Remove();
         Achievements::m_pKernelModuleInst->OnEatFruit(settings->m_nFruitFrame);
@@ -235,9 +250,10 @@ void CPuckmanAI::CheckForEatedItems()
         return;
     if (tile == CProgressData::TILE_POWER_PELLET)
         m_pMaze->StartPower();
+    unsigned char eaten = tile;
     tile = CProgressData::TILE_ROAD;
     settings->m_nPelletsEaten = settings->m_nPelletsEaten + 1;
-    m_pMaze->UpdateScore(pellet->m_nScore);
+    m_pMaze->UpdateScore(Scripts::OnDot(m_nIndex, eaten, pellet->m_nScore));
     m_pMaze->CheckGhostsExitHomeCounters();
     m_nDelay = pellet->m_nDelay;
     sounds->PlayIfSilent(SoundLoader::SOUND_EAT_CYCLE);
@@ -257,6 +273,8 @@ void CPuckmanAI::Draw()
     if (settings->m_nPelletsEaten == settings->m_nPellets)
         m_nFrame = 0;
     CMaze::Point place = CMaze::WorldToScreenCoordinates(m_nX, m_nY);
+    if (m_eDeath == DEATH_WAITS && Effects::DrawDisguise(Effects::PLAYER, m_nDirection, m_nFrame, place.x, place.y))
+        return;
     NamcoWorks::System::Importers::Momonga::MomongaSprite *sprite = CBridge::GetInstance()->m_pObjects;
     sprite->PaintFrame(sprite->GetFrameByName(m_eDeath == DEATH_TURNS ? "PAC_DIE_1" : frames[m_nDirection]) + m_nFrame, place.x, place.y, 0);
 }

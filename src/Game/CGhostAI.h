@@ -45,6 +45,7 @@ public:
     void MoveWhenKilled();
     void MoveAtHome();
     void Draw();
+    bool PlaceAt(CMaze::Point tile);
     void SuspendGameGhostAI(GhostAISuspendGameData *data);
     bool ResumeGameGhostAI(const GhostAISuspendGameData *data);
 

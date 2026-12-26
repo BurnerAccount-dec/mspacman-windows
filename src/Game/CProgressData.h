@@ -71,18 +71,17 @@ public:
     std::vector<Stage> m_Stages;                            // as m_Mazes
 
     static CProgressData *m_pInstance;
+    static const char FIRST_MAZE[];
 
     CProgressData();
     ~CProgressData();
     static CProgressData *GetInstance();
     void SetDefaultStageInfos();
-    bool LoadProgressFromFile(const char *fileName);
+    bool LoadProgressFromFile(const char *fileName, std::string *copy = nullptr);
+    void ParseProcessDataFile(const char *text);
     int GetStageID(int stage);
     NamcoWorksApi::Types::String GetMazeName(int stage);
     const Stage &GetStage(int stage);
     const Pellet *GetPellet(unsigned char tile);
     static bool IsPellet(unsigned char tile);
-
-private:
-    void ParseProcessDataFile(const char *text);
 };

@@ -20,6 +20,7 @@ public:
     void RunSingleFrame(int ticks);
     void RunSingleMove();
     void CheckDisplayFruit();
+    bool Appear();
     void Remove();
     void Draw();
     void DrawFruitScore();

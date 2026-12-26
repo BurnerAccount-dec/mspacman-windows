@@ -16,6 +16,8 @@
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
 #include "Game/TitlePage.h"
+#include "Mods/ModFolder.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/Grin/LayeredWidget.h"
 #include "NamcoWorks/Grin/Layers/ImageLayer.h"
 #include "NamcoWorks/System/Importers/ImageImporter.h"
@@ -66,8 +68,18 @@ GamePage::GamePage(int kind) : m_eGameType(0), m_pMazeWidget(nullptr), m_pBlinkM
         window->SetCurrentGameMode(GAME_MODE_CLASSIC);
         CProgressData::GetInstance()->LoadProgressFromFile(progressFiles[m_eGameType]);
     }
+    if (kind == KIND_NEW && ModFolder::IsOpen()) {      // new: the player's own stages
+        ModFolder::ReadForNewGame();
+        if (!ModFolder::GetStages().empty())
+            CProgressData::GetInstance()->ParseProcessDataFile(ModFolder::GetStages().c_str());
+        int stages = CProgressData::GetInstance()->m_nStages;
+        if (stages != -1 && stages <= PacManTEWindow::DecodeValue(window->GetCurrentLevel()))
+            window->SetCurrentLevel(PacManTEWindow::EncodeValue((unsigned short)(stages - 1)));
+    }
     LoadMaze(kind == KIND_DEMO ? 0 : PacManTEWindow::DecodeValue(window->GetCurrentLevel()));
     bridge->FromMenuStartGame();
+    if (kind == KIND_NEW)
+        ModFolder::RunScripts();
     if (kind == KIND_RESUME)
         bridge->RestoreGame();
 }
@@ -111,7 +123,13 @@ bool GamePage::LoadMaze(int stage)
     m_sMazeName = name;
     delete m_pMaze;
     m_pMaze = new Maze();
-    if (m_pMaze->Load(name))
+    bool loaded = ModFolder::IsMaze(name.c_str()) ? ModFolder::LoadMaze(name.c_str(), *m_pMaze) : m_pMaze->Load(name);
+    if (!loaded && ModFolder::IsInUse()) {      // new: the first maze in place of one with mistakes
+        ModFolder::ReportError(std::string("The maze \"") + name.c_str() + "\" cannot be used; the game's first maze is there instead.");
+        *m_pMaze = Maze();
+        loaded = m_pMaze->Load(String(CProgressData::FIRST_MAZE));
+    }
+    if (loaded)
         CStageData::GetInstance()->ImportDataFromMaze(*m_pMaze);
     return true;
 }
@@ -208,18 +226,20 @@ void GamePage::DoGameResultsImmediateTransition()
         best = (int)scores->GetHighScore(board) == score;
     }
     window->SetSavedGameState(GAME_STATE_NONE);
+    Scripts::OnGameOver(score);
     CBridge::GetInstance()->FromMenuAbandonGame();
     Achievements::m_pKernelModuleInst->OnGameEnd(score);
     window->GetGameInstance()->SetPage(new MenuResultPage(score, best), false);
 }
 
-// part of 0x432f74 (TitlePage::DoAction): the pages as they were, with the game on hold behind the one on screen
+// part of 0x432f74 (TitlePage::DoAction): the pages as they were, with the game on hold behind the one on screen. (New: not with
+// mods, which can be different ones now.)
 bool GamePage::GoOnWithStoredGame()
 {
     PacManTEWindow *window = PacManTEWindow::GetInstance();
     PacManTEAPP *game = window->GetGameInstance();
     int state = window->GetSavedGameState();
-    if (state == GAME_STATE_NONE || GAME_STATE_WON < state || !CBridge::GetInstance()->CheckStoredGame())
+    if (state == GAME_STATE_NONE || GAME_STATE_WON < state || ModFolder::IsOpen() || !CBridge::GetInstance()->CheckStoredGame())
         return false;
     game->ClearPageHistory();
     CustomMenuPage *pages[] = {new MenuMainPage(), new GamePage(KIND_RESUME)};

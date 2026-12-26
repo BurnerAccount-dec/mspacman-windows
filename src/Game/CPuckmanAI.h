@@ -44,6 +44,7 @@ public:
     void RunSingleMove();
     void UpdateEatCycle();
     void Draw();
+    bool PlaceAt(int tileX, int tileY);
     void SuspendGamePuckmanAI(PuckmanAISuspendGameData *data);
     bool ResumeGamePuckmanAI(const PuckmanAISuspendGameData *data);
 

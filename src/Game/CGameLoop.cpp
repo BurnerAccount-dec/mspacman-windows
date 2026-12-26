@@ -8,6 +8,8 @@
 #include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Effects.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include "NamcoWorks/System/Rendering/Renderer.h"
 #include "NamcoWorksApi/Math/Utils.h"
@@ -87,6 +89,7 @@ void CGameLoop::ExecuteTask(int task)
 // 0x431d70: the tasks that are due, and then what the state asks for
 void CGameLoop::FrameProc(int ticks)
 {
+    Effects::Update(ticks);
     std::vector<TTask> &tasks = m_pSettings->m_Tasks;
     for (size_t i = 0; i < tasks.size();) {
         tasks[i].m_nTime = tasks[i].m_nTime - ticks;
@@ -111,7 +114,7 @@ void CGameLoop::FrameProc(int ticks)
         InitPlayerLevelData();
         break;
     case STATE_PLAYING:
-        m_Maze.Run(ticks);
+        m_Maze.Run(Effects::GetGameTime(ticks));
         break;
     case STATE_DEAD:
         CleanupDeadPac();
@@ -130,6 +133,7 @@ void CGameLoop::FrameProc(int ticks)
         AddScheduledTask(TASK_NEXT_STATE, 2000);
         m_pSettings->m_nState = state + 1;
         Achievements::m_pKernelModuleInst->OnStageEnd(m_pSettings->m_nLevel);
+        Scripts::OnStageCleared(m_pSettings->m_nLevel);
         break;
     case STATE_CUTSCENE:    // 0x431c44 (PlayCutscene): some stages have one after them
         m_pSettings->m_uPaint &= ~PAINT_PUCKMAN;
@@ -141,6 +145,7 @@ void CGameLoop::FrameProc(int ticks)
     case STATE_NEXT_STAGE:  // 0x2e9e78 (PrepareNextLevelDataAfterCutscene)
         m_pSettings->m_nState = STATE_NEW_STAGE;
         Achievements::m_pKernelModuleInst->OnStageStart(m_pSettings->m_nLevel);
+        Scripts::OnStage(m_pSettings->m_nLevel);
         break;
     case STATE_NEW_STAGE:
         InitLevelAndDifficulty();
@@ -173,6 +178,7 @@ void CGameLoop::InitPlayerLevelData()
     AddScheduledTask(TASK_SHOW_CHARACTERS, 2000);
     SoundLoader::GetInstance()->PlaySound(SoundLoader::SOUND_START);
     Achievements::m_pKernelModuleInst->OnStageStart(m_pSettings->m_nLevel);
+    Scripts::OnStage(m_pSettings->m_nLevel);
     PacManTEWindow::GetInstance()->m_bHiddenFirstMaze = false;      // for one game
     m_pSettings->m_nState = m_pSettings->m_nState + 1;
 }
@@ -476,6 +482,7 @@ void CGameLoop::Paint(Renderer *renderer)
     }
     DrawFillRect(renderer, 0, 0, bridge->m_nWidth, bridge->m_nMazeY);
     DrawFillRect(renderer, 0, mazeBottom, bridge->m_nWidth, bottom - mazeBottom);
+    Effects::Paint(renderer);
     renderer->PopClipState();
     if ((paint & PAINT_LIVES) != 0)
         DrawLives();

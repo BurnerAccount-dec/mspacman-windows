@@ -119,6 +119,20 @@ else()
   target_compile_options(tinyxml253 PRIVATE -w)
 endif()
 
+# Lua, for the players' scripts: the language and the libraries that they can use, without those for files and programs.
+FetchContent_Declare(lua URL https://github.com/lua/lua/archive/refs/tags/v5.4.7.tar.gz DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR no-cmake)
+FetchContent_MakeAvailable(lua)
+set(LUA_SOURCES)
+foreach(NAME lapi lauxlib lbaselib lcode lcorolib lctype ldebug ldo ldump lfunc lgc llex lmathlib lmem lobject lopcodes lparser lstate
+        lstring lstrlib ltable ltablib ltm lundump lutf8lib lvm lzio)
+  list(APPEND LUA_SOURCES ${lua_SOURCE_DIR}/${NAME}.c)
+endforeach()
+add_library(lua547 STATIC ${LUA_SOURCES})
+target_include_directories(lua547 PUBLIC ${lua_SOURCE_DIR})
+if(MSVC)
+  target_compile_definitions(lua547 PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
 # The game: libfmk.so rewritten as C++, one folder per namespace.
 add_library(fmk STATIC
   src/Platform/Log.cpp
@@ -232,6 +246,10 @@ add_library(fmk STATIC
   src/NamcoWorksApi/Split.cpp
   src/Platform/JavaBridge.cpp
   src/zip/zip.cpp
+  src/Mods/Effects.cpp
+  src/Mods/MazeFile.cpp
+  src/Mods/ModFolder.cpp
+  src/Mods/Scripts.cpp
   src/NamcoWorks/System/IO/Paths.cpp
   src/NamcoWorks/System/IO/FileDescriptor.cpp
   src/NamcoWorks/System/IO/FileSystem.cpp
@@ -258,7 +276,7 @@ add_library(fmk STATIC
   src/NamcoWorksApi/Math/Transform.cpp
   src/NamcoWorksApi/Math/Ray.cpp)
 target_include_directories(fmk PUBLIC src)
-target_link_libraries(fmk PUBLIC zlib126 png1235 jpeg6a freetype249 tinyxml253 stbvorbis)
+target_link_libraries(fmk PUBLIC zlib126 png1235 jpeg6a freetype249 tinyxml253 stbvorbis lua547)
 if(WIN32)
   target_link_libraries(fmk PUBLIC shell32 advapi32 user32 winmm)
 endif()
@@ -278,6 +296,13 @@ add_executable(starttest tools/starttest.cpp tools/GLRecorder.cpp)
 target_link_libraries(starttest PRIVATE fmk)
 if(MSVC)
   target_compile_definitions(starttest PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
+
+# Checks the players' own mazes, stages and scripts.
+add_executable(modtest tools/modtest.cpp tools/GLRecorder.cpp)
+target_link_libraries(modtest PRIVATE fmk)
+if(MSVC)
+  target_compile_definitions(modtest PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
 # The game. It is a windowed program that starts at main, for its command line.

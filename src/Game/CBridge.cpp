@@ -4,6 +4,7 @@
 #include "Game/CProgressData.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Effects.h"
 #include "NamcoWorks/System/Configuration/DeviceProfile.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include <cmath>
@@ -183,10 +184,10 @@ void CBridge::SetGoToMenu(int menu)
 
 // ---------------------------------------------------------------- the keys and swipes
 
-// 0x2c38a4
+// 0x2c38a4. (New: scripts can change what the keys mean.)
 void CBridge::HandleNonTouch(unsigned int key)
 {
-    m_uKeys = key;
+    m_uKeys = Effects::GetKey(key);
 }
 
 // 0x2c3280: on the way she already goes
