@@ -31,9 +31,10 @@ public:
     int m_eHome;                        // 0x06c
     bool m_bPanic;                      // 0x070: blue; stays set while only its eyes are left
     bool m_bTurnRound;                  // 0x071: at the next cell
-    unsigned char m_WaysTaken[CGameSettings::MAP_SIZE];     // 0x072: a bit for each direction the eyes took from a cell
+    unsigned char m_WaysTaken[CGameSettings::MOST_MAP_SIZE];     // 0x072: a bit for each direction the eyes took from a cell
     CMaze::Point m_Rest;                // 0x4d4: a power pellet's cell, where it goes when it does not chase
     CMaze *m_pMaze;                     // 0x4e0
+    static bool m_bReturnToView;        // new: in a maze that scrolls, those outside of the view come back into it
 
     CGhostAI();
     virtual ~CGhostAI() {}

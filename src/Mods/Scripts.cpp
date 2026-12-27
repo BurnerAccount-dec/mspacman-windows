@@ -4,11 +4,13 @@
 #include "Game/CFruitAI.h"
 #include "Game/CGameLoop.h"
 #include "Game/CProgressData.h"
+#include "Game/Camera.h"
+#include "Game/GamePage.h"
+#include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
-#include "Game/SoundLoader.h"
 #include "Mods/Effects.h"
+#include "Mods/GameLibrary.h"
 #include "Mods/ModFolder.h"
-#include "NamcoWorks/System/Importers/Momonga.h"
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -18,10 +20,23 @@ extern "C" {
 #include "lualib.h"
 }
 
+using GameLibrary::DIRECTIONS;
+using GameLibrary::GetCellName;
+using GameLibrary::GetColumn;
+using GameLibrary::GetFruitName;
+using GameLibrary::GetRow;
+using GameLibrary::MONSTERS;
+
 int Scripts::m_nCaughtPoints;
+int Scripts::m_nNextStage;
+int Scripts::m_eDrawing;
 std::vector<Scripts::Script *> Scripts::m_Scripts;
 const char *Scripts::m_szMonsterStates[4];
 bool Scripts::m_bFruitShown;
+bool Scripts::m_bPower;
+bool Scripts::m_bKeys[256];
+int Scripts::m_nMessages;
+int Scripts::m_nDataTime;
 
 enum {
     MOST_INSTRUCTIONS = 20000000,       // in one call; a script that never ends is stopped
@@ -29,380 +44,10 @@ enum {
     MOST_POINTS = 1000000
 };
 
-// by CStageData's DIRECTION_ and CGhostAI's numbers
-static const char *const DIRECTIONS[] = { "right", "down", "left", "up", nullptr };
-static const char *const MONSTERS[] = { "blinky", "pinky", "inky", "clyde", nullptr };
-
-static const struct { const char *name, *picture; } FRUITS[] = {
-    { "cherries", "ID1_CHERRIES" }, { "strawberry", "ID2_STRAWBERRY" }, { "peach", "ID3_PEACH" }, { "apple", "ID4_APPLE" },
-    { "pretzel", "ID6_PRETZEL" }, { "pear", "ID7_PEAR" }, { "banana", "ID8_BANANA" },
-};
-
-static const struct { const char *name; int tile; } CELLS[] = {
-    { "wall", CProgressData::TILE_WALL }, { "road", CProgressData::TILE_ROAD }, { "dot", CProgressData::TILE_PELLET },
-    { "power", CProgressData::TILE_POWER_PELLET }, { "fat", CProgressData::TILE_FAT_PELLET }, { "fast", CProgressData::TILE_FAST_PELLET },
-};
-
-static const struct { const char *name; int sound; } SOUNDS[] = {
-    { "extra_life", SoundLoader::SOUND_EXTRA_LIFE }, { "fruit", SoundLoader::SOUND_FRUIT }, { "fruit_bounce", SoundLoader::SOUND_FRUIT_BOUNCE },
-    { "monster", SoundLoader::SOUND_EAT_GHOST }, { "bonus", SoundLoader::SOUND_BONUS_SCORE }, { "dot", SoundLoader::SOUND_PELLET_FRUIT },
-};
-
 static CGameSettings &GetSettings()
 {
     return CBridge::GetInstance()->m_Settings;
 }
-
-static CMaze &GetMaze()
-{
-    return CBridge::GetInstance()->m_pGameLoop->m_Maze;
-}
-
-// A place in a script is a column and a row, from 1, as in a maze's file; the game's map is turned.
-static int GetColumn(int tileX)
-{
-    return 30 - tileX;
-}
-
-static int GetRow(int tileY)
-{
-    return tileY - 1;
-}
-
-static const char *GetCellName(int tile)
-{
-    for (const auto &cell : CELLS) {
-        if (cell.tile == tile)
-            return cell.name;
-    }
-    return "road";
-}
-
-static const char *GetFruitName(int fruit)
-{
-    for (const auto &item : FRUITS) {
-        if (atoi(item.picture + 2) - 1 == fruit)
-            return item.name;
-    }
-    return "other";
-}
-
-// ---------------------------------------------------------------- the table "game". No object with a destructor is alive where a function
-// can end with an error: Lua leaves it with a jump.
-
-struct GameLibrary
-{
-    static int Score(lua_State *state)
-    {
-        lua_pushinteger(state, GetSettings().m_nScore);
-        return 1;
-    }
-
-    static int AddScore(lua_State *state)
-    {
-        lua_Integer points = std::min<lua_Integer>(luaL_checkinteger(state, 1), MOST_POINTS);
-        CGameSettings &settings = GetSettings();
-        GetMaze().UpdateScore((int)std::max<lua_Integer>(points, -settings.m_nScore));
-        return 0;
-    }
-
-    static int Lives(lua_State *state)
-    {
-        lua_pushinteger(state, GetSettings().m_nLives);
-        return 1;
-    }
-
-    static int SetLives(lua_State *state)
-    {
-        lua_Integer lives = luaL_checkinteger(state, 1);
-        luaL_argcheck(state, 0 <= lives && lives <= 99, 1, "it has to be from 0 to 99");
-        GetSettings().m_nLives = (int)lives;
-        return 0;
-    }
-
-    static int Stage(lua_State *state)
-    {
-        lua_pushinteger(state, GetSettings().m_nLevel + 1);
-        return 1;
-    }
-
-    static int DotsLeft(lua_State *state)
-    {
-        lua_pushinteger(state, GetSettings().m_nPellets - GetSettings().m_nPelletsEaten);
-        return 1;
-    }
-
-    // the map's index of the place in the first two arguments
-    static int CheckPlace(lua_State *state)
-    {
-        lua_Integer column = luaL_checkinteger(state, 1);
-        lua_Integer row = luaL_checkinteger(state, 2);
-        luaL_argcheck(state, 1 <= column && column <= 28, 1, "the columns are from 1 to 28");
-        luaL_argcheck(state, 1 <= row && row <= 31, 2, "the rows are from 1 to 31");
-        CMaze::Point tile = CMaze::EditorTile2GameTile((int)column - 1, (int)row - 1);
-        return CMaze::TilePos2VRAM(tile.x, tile.y);
-    }
-
-    static int GetCell(lua_State *state)
-    {
-        lua_pushstring(state, GetCellName(GetSettings().m_Vram[CheckPlace(state)]));
-        return 1;
-    }
-
-    // what lies on a road. Walls stay as they are. False where there is one.
-    static int SetCell(lua_State *state)
-    {
-        int index = CheckPlace(state);
-        const char *name = luaL_checkstring(state, 3);
-        int tile = -1;
-        for (const auto &cell : CELLS) {
-            if (cell.tile != CProgressData::TILE_WALL && strcmp(cell.name, name) == 0)
-                tile = cell.tile;
-        }
-        luaL_argcheck(state, tile != -1, 3, "it has to be \"road\", \"dot\", \"power\", \"fat\" or \"fast\"");
-        CGameSettings &settings = GetSettings();
-        bool road = settings.m_Vram[index] != CProgressData::TILE_WALL;
-        if (road) {
-            int before = CProgressData::IsPellet(settings.m_Vram[index]) ? 1 : 0;
-            settings.m_nPellets = settings.m_nPellets + (CProgressData::IsPellet((unsigned char)tile) ? 1 : 0) - before;
-            settings.m_Vram[index] = settings.m_PlayerPellets[index] = (unsigned char)tile;
-        }
-        lua_pushboolean(state, road);
-        return 1;
-    }
-
-    static void PushCharacter(lua_State *state, int tileX, int tileY, int direction)
-    {
-        lua_createtable(state, 0, 4);
-        lua_pushinteger(state, GetColumn(tileX));
-        lua_setfield(state, -2, "x");
-        lua_pushinteger(state, GetRow(tileY));
-        lua_setfield(state, -2, "y");
-        lua_pushstring(state, DIRECTIONS[direction & 3]);
-        lua_setfield(state, -2, "direction");
-    }
-
-    static int Player(lua_State *state)
-    {
-        const CPuckmanAI &player = GetSettings().m_Puckman;
-        PushCharacter(state, player.m_nTileX, player.m_nTileY, player.m_nDirection);
-        return 1;
-    }
-
-    // nil for one that this maze does not have
-    static int Monster(lua_State *state)
-    {
-        int number = luaL_checkoption(state, 1, nullptr, MONSTERS);
-        CGhostAI &monster = GetSettings().m_pGhosts[number];
-        if (!monster.CanGetUpdate()) {
-            lua_pushnil(state);
-            return 1;
-        }
-        PushCharacter(state, monster.m_Tile.x, monster.m_Tile.y, monster.m_nDirection);
-        lua_pushstring(state, Scripts::GetMonsterState(number));
-        lua_setfield(state, -2, "state");
-        return 1;
-    }
-
-    // it turns round at the next cell
-    static int TurnMonster(lua_State *state)
-    {
-        GetSettings().m_pGhosts[luaL_checkoption(state, 1, nullptr, MONSTERS)].m_bTurnRound = true;
-        return 0;
-    }
-
-    // out of the nest, if it still waits there
-    static int ReleaseMonster(lua_State *state)
-    {
-        int number = luaL_checkoption(state, 1, nullptr, MONSTERS);
-        CGhostAI &monster = GetSettings().m_pGhosts[number];
-        bool waits = monster.CanGetUpdate() && monster.m_eDead == CGhostAI::DEAD_NOT && monster.m_eHome == CGhostAI::HOME_WAITS;
-        if (waits)
-            monster.m_eHome = number == CGhostAI::INKY || number == CGhostAI::CLYDE ? CGhostAI::HOME_TO_MIDDLE : CGhostAI::HOME_THROUGH_DOOR;
-        lua_pushboolean(state, waits);
-        return 1;
-    }
-
-    // as a power pellet does; for so many seconds, or as long as in this stage
-    static int Frighten(lua_State *state)
-    {
-        CGameSettings &settings = GetSettings();
-        lua_Number seconds = luaL_optnumber(state, 1, -1.0);
-        luaL_argcheck(state, seconds <= 60.0, 1, "it can be at most 60 seconds");
-        int stageSteps = settings.m_nPowerSteps;
-        if (0.0 <= seconds) {
-            double stepTime = (double)CProgressData::GetInstance()->m_nStepTime * 1.25 / 16.0;      // CMaze::Run's, in milliseconds
-            settings.m_nPowerSteps = (int)(seconds * 1000.0 / stepTime);
-        }
-        GetMaze().StartPower();
-        settings.m_nPowerSteps = stageSteps;
-        return 0;
-    }
-
-    static int Calm(lua_State *)
-    {
-        if (GetSettings().m_Puckman.m_bPower)
-            GetSettings().m_nPowerLeft = 1;     // it ends with the next step
-        return 0;
-    }
-
-    // Any of the stage's fruits, or this one. False when there is one already, or no tunnel it could come from.
-    static int ShowFruit(lua_State *state)
-    {
-        const char *name = luaL_optstring(state, 1, nullptr);
-        lua_Integer points = luaL_optinteger(state, 2, -1);
-        const char *picture = nullptr;
-        for (const auto &fruit : FRUITS) {
-            if (name != nullptr && strcmp(fruit.name, name) == 0)
-                picture = fruit.picture;
-        }
-        luaL_argcheck(state, name == nullptr || picture != nullptr, 1, "there is no such fruit");
-        luaL_argcheck(state, points <= MOST_POINTS, 2, "it is too much");
-        CGameSettings &settings = GetSettings();
-        bool shown = settings.m_pFruit->Appear();
-        if (shown && picture != nullptr) {
-            settings.m_nFruit = atoi(picture + 2) - 1;
-            settings.m_nFruitFrame = PacManTEWindow::GetInstance()->GetPooledSprite(ResourcesPool::SPRITE_FRUITS)->GetFrameByName(picture);
-        }
-        if (shown && 0 <= points)
-            settings.m_nFruitScore = (int)points;
-        lua_pushboolean(state, shown);
-        return 1;
-    }
-
-    static int HideFruit(lua_State *)
-    {
-        if (GetSettings().m_bFruitShown)
-            GetSettings().m_pFruit->Remove();
-        return 0;
-    }
-
-    // nil when there is none
-    static int Fruit(lua_State *state)
-    {
-        const CGameSettings &settings = GetSettings();
-        if (!settings.m_bFruitShown) {
-            lua_pushnil(state);
-            return 1;
-        }
-        PushCharacter(state, settings.m_pFruit->m_Tile.x, settings.m_pFruit->m_Tile.y, settings.m_pFruit->m_nDirection);
-        lua_pushstring(state, GetFruitName(settings.m_nFruit));
-        lua_setfield(state, -2, "name");
-        lua_pushinteger(state, settings.m_nFruitScore);
-        lua_setfield(state, -2, "points");
-        return 1;
-    }
-
-    static int PlaySound(lua_State *state)
-    {
-        const char *name = luaL_checkstring(state, 1);
-        for (const auto &sound : SOUNDS) {
-            if (strcmp(sound.name, name) == 0) {
-                SoundLoader::GetInstance()->PlaySound(sound.sound);
-                return 0;
-            }
-        }
-        return luaL_argerror(state, 1, "there is no such sound");
-    }
-
-    // a number of the table in the first argument, within these limits; the usual one when it is not there
-    static float TakeNumber(lua_State *state, const char *name, float usual, float least, float most)
-    {
-        lua_getfield(state, 1, name);
-        float value = lua_isnumber(state, -1) ? (float)lua_tonumber(state, -1) : usual;
-        lua_pop(state, 1);
-        return least <= value && value <= most ? value : value < least ? least : value > most ? most : usual;
-    }
-
-    // all of the view; what is not in the table is as usual again
-    static int SetView(lua_State *state)
-    {
-        luaL_checktype(state, 1, LUA_TTABLE);
-        const float most = 1000000.0f;
-        Effects::View view;
-        view.m_fAngle = TakeNumber(state, "angle", 0.0f, -most, most);
-        view.m_fZoom = TakeNumber(state, "zoom", 1.0f, 0.1f, 4.0f);
-        view.m_fWave = TakeNumber(state, "wave", 0.0f, 0.0f, 1.0f);
-        view.m_fTwist = TakeNumber(state, "twist", 0.0f, -360.0f, 360.0f);
-        view.m_fPhase = TakeNumber(state, "phase", 0.0f, -most, most);
-        view.m_fColors = TakeNumber(state, "colors", 0.0f, 0.0f, 1.0f);
-        view.m_fEcho = TakeNumber(state, "echo", 0.0f, 0.0f, 0.95f);
-        view.m_fStretchX = TakeNumber(state, "stretch_x", 1.0f, -2.0f, 2.0f);
-        view.m_fStretchY = TakeNumber(state, "stretch_y", 1.0f, -2.0f, 2.0f);
-        view.m_nCopies = (int)TakeNumber(state, "copies", 1.0f, 1.0f, 4.0f);
-        Effects::m_View = view;
-        return 0;
-    }
-
-    static int SetSpeed(lua_State *state)
-    {
-        lua_Number speed = luaL_checknumber(state, 1);
-        luaL_argcheck(state, 0.25 <= speed && speed <= 3.0, 1, "it has to be from 0.25 to 3");
-        Effects::m_fSpeed = (float)speed;
-        return 0;
-    }
-
-    static int SetControls(lua_State *state)
-    {
-        static const char *const names[] = { "normal", "turned", "reversed", nullptr };     // by Effects' CONTROLS_
-        Effects::m_eControls = luaL_checkoption(state, 1, nullptr, names);
-        return 0;
-    }
-
-    static int SetDisguise(lua_State *state)
-    {
-        static const char *const characters[] = { "blinky", "pinky", "inky", "clyde", "player", nullptr };
-        int character = luaL_checkoption(state, 1, nullptr, characters);
-        luaL_argcheck(state, Effects::SetDisguise(character, luaL_optstring(state, 2, nullptr)), 2, "there is no such picture");
-        return 0;
-    }
-
-    static int ShowText(lua_State *state)
-    {
-        const char *text = luaL_checkstring(state, 1);
-        lua_Number seconds = luaL_optnumber(state, 2, 2.0);
-        luaL_argcheck(state, strlen(text) <= 200, 1, "it can have at most 200 characters");
-        luaL_argcheck(state, 0.0 <= seconds && seconds <= 60.0, 2, "it can be at most 60 seconds");
-        Effects::ShowText(text, (int)(seconds * 1000.0));
-        return 0;
-    }
-
-    // to the middle of a cell. False when there is a wall, or she is caught.
-    static int MovePlayer(lua_State *state)
-    {
-        CMaze::Point tile = CMaze::VRAM2TilePos(CheckPlace(state));
-        lua_pushboolean(state, GetSettings().m_Puckman.PlaceAt(tile.x, tile.y));
-        return 1;
-    }
-
-    // the same; also false when it is in the nest or only eyes
-    static int MoveMonster(lua_State *state)
-    {
-        int number = luaL_checkoption(state, 1, nullptr, MONSTERS);
-        lua_remove(state, 1);
-        CMaze::Point tile = CMaze::VRAM2TilePos(CheckPlace(state));
-        lua_pushboolean(state, GetSettings().m_pGhosts[number].PlaceAt(tile));
-        return 1;
-    }
-
-    // print: into the log. The texts are put together in Lua's memory.
-    static int Print(lua_State *state)
-    {
-        int count = lua_gettop(state);
-        luaL_Buffer buffer;
-        luaL_buffinit(state, &buffer);
-        for (int i = 1; i <= count; i++) {
-            if (1 < i)
-                luaL_addchar(&buffer, ' ');
-            luaL_tolstring(state, i, nullptr);
-            luaL_addvalue(&buffer);
-        }
-        luaL_pushresult(&buffer);
-        const char *text = lua_tostring(state, -1);
-        ModFolder::Log(text);
-        return 0;
-    }
-};
 
 // ---------------------------------------------------------------- the scripts
 
@@ -445,18 +90,6 @@ static int OpenLibraries(lua_State *state)
         { LUA_MATHLIBNAME, luaopen_math }, { LUA_UTF8LIBNAME, luaopen_utf8 }, { LUA_COLIBNAME, luaopen_coroutine },
     };
     static const char *const notForScripts[] = { "dofile", "loadfile", "load", "collectgarbage" };
-    static const luaL_Reg game[] = {
-        { "score", GameLibrary::Score }, { "add_score", GameLibrary::AddScore }, { "lives", GameLibrary::Lives },
-        { "set_lives", GameLibrary::SetLives }, { "stage", GameLibrary::Stage }, { "dots_left", GameLibrary::DotsLeft },
-        { "get_cell", GameLibrary::GetCell }, { "set_cell", GameLibrary::SetCell }, { "player", GameLibrary::Player },
-        { "monster", GameLibrary::Monster }, { "turn_monster", GameLibrary::TurnMonster }, { "release_monster", GameLibrary::ReleaseMonster },
-        { "frighten", GameLibrary::Frighten }, { "calm", GameLibrary::Calm }, { "fruit", GameLibrary::Fruit },
-        { "show_fruit", GameLibrary::ShowFruit }, { "hide_fruit", GameLibrary::HideFruit }, { "play_sound", GameLibrary::PlaySound },
-        { "set_view", GameLibrary::SetView }, { "set_speed", GameLibrary::SetSpeed }, { "set_controls", GameLibrary::SetControls },
-        { "set_disguise", GameLibrary::SetDisguise }, { "show_text", GameLibrary::ShowText }, { "move_player", GameLibrary::MovePlayer },
-        { "move_monster", GameLibrary::MoveMonster },
-        { nullptr, nullptr },
-    };
     for (const luaL_Reg &library : libraries) {
         luaL_requiref(state, library.name, library.func, 1);
         lua_pop(state, 1);
@@ -465,19 +98,14 @@ static int OpenLibraries(lua_State *state)
         lua_pushnil(state);
         lua_setglobal(state, name);
     }
-    lua_register(state, "print", GameLibrary::Print);
-    luaL_newlib(state, game);
-    luaL_getsubtable(state, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);       // where Lua finds the functions' names for its messages
-    lua_pushvalue(state, -2);
-    lua_setfield(state, -2, "game");
-    lua_pop(state, 1);
-    lua_setglobal(state, "game");
+    GameLibrary::Open(state);
     return 0;
 }
 
 void Scripts::Clear()
 {
     for (Script *script : m_Scripts) {
+        WriteData(*script);
         if (script->m_pState != nullptr)
             lua_close(script->m_pState);
         delete script;
@@ -486,20 +114,24 @@ void Scripts::Clear()
     for (const char *&state : m_szMonsterStates)
         state = nullptr;
     m_bFruitShown = false;
+    m_bPower = false;
     m_nCaughtPoints = 0;
+    m_nNextStage = 0;
+    GameLibrary::Forget();
     Effects::Reset();
 }
 
 void Scripts::Add(const std::string &name, const std::string &text)
 {
-    Script *script = new Script{ name, nullptr, 0, true };
+    Script *script = new Script{ name, nullptr, 0, true, {}, false };
+    ReadData(*script);
     m_Scripts.push_back(script);
     script->m_pState = lua_newstate(Allocate, script);
     if (script->m_pState == nullptr) {
         script->m_bWorks = false;
         return;
     }
-    lua_pushcfunction(script->m_pState, AddTraceback);      // stays at the bottom of the stack
+    *(Script **)lua_getextraspace(script->m_pState) = script;
     lua_pushcfunction(script->m_pState, OpenLibraries);
     if (!Call(*script, 0, 0))
         return;
@@ -511,20 +143,20 @@ void Scripts::Add(const std::string &name, const std::string &text)
         ModFolder::Log(name + " is running.");
 }
 
-// it is not called again; the text is at the top of the stack
+// it is not called again; the text at the top of the stack is taken away
 void Scripts::Fail(Script &script)
 {
     const char *text = lua_tostring(script.m_pState, -1);
     ModFolder::ReportError(std::string(text != nullptr ? text : "an error without a text") + "\n" + script.m_sName + " is not used any more in this game.");
     script.m_bWorks = false;
     Effects::Reset();       // it might be the one that made them
-    lua_settop(script.m_pState, 1);
+    lua_pop(script.m_pState, 1);
 }
 
 // whether it has this function, which is on the stack then
 bool Scripts::StartCall(Script &script, const char *function)
 {
-    if (!script.m_bWorks)
+    if (!script.m_bWorks || !lua_checkstack(script.m_pState, 20))
         return false;
     lua_pushglobaltable(script.m_pState);
     lua_pushstring(script.m_pState, function);
@@ -539,10 +171,15 @@ bool Scripts::StartCall(Script &script, const char *function)
 bool Scripts::Call(Script &script, int arguments, int results)
 {
     lua_sethook(script.m_pState, StopLongCall, LUA_MASKCOUNT, MOST_INSTRUCTIONS);
-    if (lua_pcall(script.m_pState, arguments, results, 1) == LUA_OK)
-        return true;
-    Fail(script);
-    return false;
+    // below the function. What a script does can lead to the next call of it, before the first one is over.
+    int handler = lua_gettop(script.m_pState) - arguments;
+    lua_pushcfunction(script.m_pState, AddTraceback);
+    lua_insert(script.m_pState, handler);
+    bool works = lua_pcall(script.m_pState, arguments, results, handler) == LUA_OK;
+    lua_remove(script.m_pState, handler);
+    if (!works)
+        Fail(script);
+    return works;
 }
 
 // the points that a function returned, if it did
@@ -557,6 +194,16 @@ int Scripts::TakePoints(Script &script, int points)
 }
 
 // ---------------------------------------------------------------- what happens
+
+void Scripts::OnNothing(const char *function)
+{
+    if (!ModFolder::IsInUse())
+        return;
+    for (Script *script : m_Scripts) {
+        if (StartCall(*script, function))
+            Call(*script, 0, 0);
+    }
+}
 
 void Scripts::OnNumber(const char *function, int number)
 {
@@ -580,6 +227,32 @@ void Scripts::OnStage(int stage)
 void Scripts::OnStageCleared(int stage)
 {
     OnNumber("on_stage_cleared", stage + 1);
+}
+
+void Scripts::OnLife(int lives)
+{
+    m_bPower = false;
+    OnNumber("on_life", lives);
+}
+
+void Scripts::OnPlay()
+{
+    OnNothing("on_play");
+}
+
+void Scripts::OnExtraLife(int lives)
+{
+    OnNumber("on_extra_life", lives);
+}
+
+void Scripts::OnGameWon(int score)
+{
+    OnNumber("on_game_won", score);
+}
+
+void Scripts::OnPause(bool paused)
+{
+    OnNothing(paused ? "on_pause" : "on_resume");
 }
 
 void Scripts::OnLifeLost(int lives)
@@ -654,6 +327,22 @@ void Scripts::OnFruit(const char *function)
     }
 }
 
+// a bonus item and a power pellet are gone
+void Scripts::OnFruitBurst(CMaze::Point tile)
+{
+    m_bFruitShown = false;      // that is not on_fruit_left
+    if (!ModFolder::IsInUse())
+        return;
+    for (Script *script : m_Scripts) {
+        if (!StartCall(*script, "on_fruit_burst"))
+            continue;
+        lua_pushstring(script->m_pState, GetFruitName(GetSettings().m_nFruit));
+        lua_pushinteger(script->m_pState, GetColumn(tile.x));
+        lua_pushinteger(script->m_pState, GetRow(tile.y));
+        Call(*script, 3, 0);
+    }
+}
+
 const char *Scripts::GetMonsterState(int number)
 {
     const CGameSettings &settings = GetSettings();
@@ -695,5 +384,274 @@ void Scripts::OnFrame(int ticks)
         m_bFruitShown = settings.m_bFruitShown;
         OnFruit(m_bFruitShown ? "on_fruit" : "on_fruit_left");
     }
-    OnNumber("on_tick", ticks);
+    if (settings.m_Puckman.m_bPower != m_bPower) {
+        m_bPower = settings.m_Puckman.m_bPower;
+        OnNothing(m_bPower ? "on_power" : "on_power_end");
+    }
+    for (Script *script : m_Scripts) {
+        if (!StartCall(*script, "on_tick"))
+            continue;
+        lua_pushinteger(script->m_pState, ticks);
+        lua_pushinteger(script->m_pState, Effects::m_nRealTime);
+        Call(*script, 2, 0);
+    }
+    enum { DATA_TIME = 2000 };
+    m_nDataTime = m_nDataTime + Effects::m_nRealTime;
+    if (m_nDataTime < DATA_TIME)
+        return;
+    m_nDataTime = 0;
+    for (Script *script : m_Scripts)
+        WriteData(*script);
+}
+
+// over the maze, before its picture is bent, and then over everything
+void Scripts::OnDraw(bool over)
+{
+    if (!ModFolder::IsInUse() || m_Scripts.empty())
+        return;
+    int state = GetSettings().m_nState;
+    if (state == CGameLoop::STATE_NEW_GAME || state == CGameLoop::STATE_NEXT_STAGE)
+        return;         // the next maze is there already, but on_stage has not told them of it yet
+    m_eDrawing = over ? DRAW_OVER : DRAW_MAZE;
+    OnNothing(over ? "on_draw_over" : "on_draw");
+    m_eDrawing = DRAW_NOTHING;
+}
+
+// A script can return the direction it goes on in from this cell, or a place for it to go to
+int Scripts::ChooseWay(int monster, CMaze::Point from, int direction, CMaze::Point &target)
+{
+    if (!ModFolder::IsInUse())
+        return -1;
+    int chosen = -1;
+    for (Script *script : m_Scripts) {
+        if (!StartCall(*script, "on_monster_way"))
+            continue;
+        lua_State *state = script->m_pState;
+        lua_pushstring(state, MONSTERS[monster]);
+        lua_pushinteger(state, GetColumn(from.x));
+        lua_pushinteger(state, GetRow(from.y));
+        lua_pushstring(state, DIRECTIONS[direction]);
+        lua_pushinteger(state, GetColumn(target.x));
+        lua_pushinteger(state, GetRow(target.y));
+        if (!Call(*script, 6, 2))
+            continue;
+        if (lua_type(state, -2) == LUA_TSTRING) {
+            for (int way = 0; way < 4; way++) {
+                CMaze::Point step = CMaze::GetStep(way);
+                bool open = !CBridge::GetInstance()->m_pGameLoop->m_Maze.IsThisTileAWall(from.x + step.x, from.y + step.y);
+                if (open && strcmp(lua_tostring(state, -2), DIRECTIONS[way]) == 0)
+                    chosen = way;
+            }
+        } else if (lua_isnumber(state, -2) && lua_isnumber(state, -1)) {
+            auto limit = [](lua_Number value) { return (int)std::max(-200.0, std::min(200.0, value)); };
+            target = { CMaze::GetMapColumns() - 2 - limit(lua_tonumber(state, -2)), limit(lua_tonumber(state, -1)) + 1 };
+        }
+        lua_pop(state, 2);
+    }
+    return chosen;
+}
+
+// ---------------------------------------------------------------- keys and touches
+
+bool Scripts::IsPlaying()
+{
+    if (m_Scripts.empty() || !ModFolder::IsInUse())
+        return false;
+    PacManTEAPP *game = PacManTEWindow::GetInstance()->GetGameInstance();
+    return game != nullptr && game->m_pCurrentPage != nullptr && game->m_pCurrentPage->IsKindOf(GamePage::CD);
+}
+
+bool Scripts::TakeAnswer(Script &script)
+{
+    bool answer = lua_toboolean(script.m_pState, -1) != 0;
+    lua_pop(script.m_pState, 1);
+    return answer;
+}
+
+// she is told to go somewhere, by a key or a swipe. A script can return another direction, or false for none.
+unsigned int Scripts::OnDirection(unsigned int key)
+{
+    if (!ModFolder::IsInUse())
+        return key;
+    for (Script *script : m_Scripts) {
+        int direction = -1;
+        for (int i = 0; i < 4; i++) {
+            if (key == (unsigned int)CBridge::DIRECTION_KEYS[i])
+                direction = i;
+        }
+        if (direction == -1 || !StartCall(*script, "on_direction"))
+            continue;
+        lua_State *state = script->m_pState;
+        lua_pushstring(state, DIRECTIONS[direction]);
+        if (!Call(*script, 1, 1))
+            continue;
+        if (lua_isboolean(state, -1) && !lua_toboolean(state, -1))
+            key = 0;
+        for (int i = 0; i < 4 && lua_type(state, -1) == LUA_TSTRING; i++) {
+            if (strcmp(lua_tostring(state, -1), DIRECTIONS[i]) == 0)
+                key = (unsigned int)CBridge::DIRECTION_KEYS[i];
+        }
+        lua_pop(state, 1);
+    }
+    return key;
+}
+
+bool Scripts::OnTouch(float x, float y, const char *kind)
+{
+    if (!IsPlaying())
+        return false;
+    const CBridge *bridge = CBridge::GetInstance();
+    int cameraX, cameraY;
+    Camera::GetOffset(cameraX, cameraY);
+    float size = (float)bridge->m_nTileSize;
+    bool taken = false;
+    for (Script *script : m_Scripts) {
+        if (!StartCall(*script, "on_touch"))
+            continue;
+        lua_pushnumber(script->m_pState, (lua_Number)((x - (float)(bridge->m_nMazeX - cameraX)) / size + 0.5f));
+        lua_pushnumber(script->m_pState, (lua_Number)((y - (float)(bridge->m_nMazeY - cameraY)) / size + 0.5f));
+        lua_pushstring(script->m_pState, kind);
+        if (Call(*script, 3, 1))
+            taken = TakeAnswer(*script) || taken;
+    }
+    return taken;
+}
+
+// letters and digits have their own names
+static const struct { int key; const char *name; } KEYS[] = {
+    { 0x08, "backspace" }, { 0x09, "tab" }, { 0x0d, "enter" }, { 0x10, "shift" }, { 0x11, "ctrl" }, { 0x1b, "escape" }, { 0x20, "space" },
+    { 0x21, "page_up" }, { 0x22, "page_down" }, { 0x23, "end" }, { 0x24, "home" }, { 0x25, "left" }, { 0x26, "up" }, { 0x27, "right" },
+    { 0x28, "down" }, { 0x2d, "insert" }, { 0x2e, "delete" }, { 0x70, "f1" }, { 0x71, "f2" }, { 0x72, "f3" }, { 0x73, "f4" }, { 0x74, "f5" },
+    { 0x75, "f6" }, { 0x76, "f7" }, { 0x77, "f8" }, { 0x78, "f9" }, { 0x7a, "f11" }, { 0x7b, "f12" },
+};
+
+int Scripts::FindKey(const char *name)
+{
+    if (name[0] != 0 && name[1] == 0) {
+        if ('a' <= name[0] && name[0] <= 'z')
+            return name[0] - 'a' + 'A';
+        if ('0' <= name[0] && name[0] <= '9')
+            return name[0];
+    }
+    for (const auto &key : KEYS) {
+        if (strcmp(key.name, name) == 0)
+            return key.key;
+    }
+    return -1;
+}
+
+bool Scripts::IsKeyDown(int key)
+{
+    return m_bKeys[key & 0xff];
+}
+
+void Scripts::ForgetKeys()
+{
+    for (bool &key : m_bKeys)
+        key = false;
+}
+
+// Escape always does what it does, so that every game can be left
+bool Scripts::OnKey(int key, bool pressed)
+{
+    enum { ESCAPE = 0x1b };
+    if (key < 0 || 0xff < key)
+        return false;
+    m_bKeys[key] = pressed;
+    if (!IsPlaying())
+        return false;
+    char letter[2] = { (char)('A' <= key && key <= 'Z' ? key - 'A' + 'a' : key), 0 };
+    const char *name = ('A' <= key && key <= 'Z') || ('0' <= key && key <= '9') ? letter : nullptr;
+    for (const auto &item : KEYS) {
+        if (item.key == key)
+            name = item.name;
+    }
+    bool taken = false;
+    for (Script *script : m_Scripts) {
+        if (name == nullptr || !StartCall(*script, "on_key"))
+            continue;
+        lua_pushstring(script->m_pState, name);
+        lua_pushboolean(script->m_pState, pressed);
+        if (Call(*script, 2, 1))
+            taken = TakeAnswer(*script) || taken;
+    }
+    return taken && key != ESCAPE;
+}
+
+// ---------------------------------------------------------------- messages, and what is kept
+
+Scripts::Script *Scripts::GetScript(lua_State *state)
+{
+    return *(Script **)lua_getextraspace(state);
+}
+
+void Scripts::SendMessage(lua_State *state)
+{
+    enum { MOST_MESSAGES = 10 };        // scripts that answer each other without an end
+    if (MOST_MESSAGES <= m_nMessages) {
+        luaL_error(state, "too many messages are on their way");
+        return;
+    }
+    const Script *sender = GetScript(state);
+    m_nMessages++;
+    for (Script *script : m_Scripts) {
+        if (script == sender || !StartCall(*script, "on_message"))
+            continue;
+        lua_pushstring(script->m_pState, sender->m_sName.c_str());
+        int count = lua_gettop(state);
+        for (int i = 1; i <= count; i++) {
+            switch (lua_type(state, i)) {
+            case LUA_TBOOLEAN: lua_pushboolean(script->m_pState, lua_toboolean(state, i)); break;
+            case LUA_TNUMBER: lua_pushnumber(script->m_pState, lua_tonumber(state, i)); break;
+            case LUA_TSTRING: lua_pushstring(script->m_pState, lua_tostring(state, i)); break;
+            default: lua_pushnil(script->m_pState); break;
+            }
+        }
+        Call(*script, count + 1, 0);
+    }
+    m_nMessages--;
+}
+
+// a line for each: its name, a tab, and its value after a letter for what it is; tabs, new lines and backslashes are written as in Lua
+void Scripts::ReadData(Script &script)
+{
+    std::string text;
+    if (!ModFolder::ReadOwnFile("data", script.m_sName + ".txt", text))
+        return;
+    std::string parts[2];
+    int part = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        char c = text[i];
+        if (c == '\t' && part == 0) {
+            part = 1;
+        } else if (c == '\n') {
+            if (!parts[0].empty() && !parts[1].empty())
+                script.m_Data[parts[0]] = parts[1];
+            parts[0].clear();
+            parts[1].clear();
+            part = 0;
+        } else if (c == '\\' && i + 1 < text.size()) {
+            i++;
+            parts[part] += text[i] == 'n' ? '\n' : text[i] == 't' ? '\t' : text[i] == 'r' ? '\r' : text[i];
+        } else if (c != '\r') {
+            parts[part] += c;
+        }
+    }
+}
+
+void Scripts::WriteData(Script &script)
+{
+    if (!script.m_bDataChanged)
+        return;
+    script.m_bDataChanged = false;
+    auto write = [](const std::string &value) {
+        std::string line;
+        for (char c : value)
+            line += c == '\n' ? "\\n" : c == '\t' ? "\\t" : c == '\r' ? "\\r" : c == '\\' ? "\\\\" : std::string(1, c);
+        return line;
+    };
+    std::string text;
+    for (const auto &item : script.m_Data)
+        text += write(item.first) + "\t" + write(item.second) + "\n";
+    ModFolder::WriteData(script.m_sName, text);
 }

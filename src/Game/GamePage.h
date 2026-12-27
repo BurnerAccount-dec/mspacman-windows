@@ -15,6 +15,7 @@ public:
     MazeWidget *m_pBlinkMazeWidget;             // 0x7e0: hidden, until the maze is cleared
     Maze *m_pMaze;                              // 0x7e8
     NamcoWorksApi::Types::String m_sMazeName;   // 0x7f0: its file
+    bool m_bMazeChanged = false;                // new: by a script; it has to be loaded again for the next stage
 
     static NamcoWorks::System::Reflection::ClassDesc *CD;
 
@@ -33,6 +34,7 @@ public:
     bool OnKeyInput(int key, int character, bool pressed) override;
     bool LoadMaze(int stage);
     void PrepareMazeWidget();
+    void ShowChangedMaze(bool colors);      // new: after a script changed it
     static void DoGameResultsImmediateTransition();
     static bool GoOnWithStoredGame();
 

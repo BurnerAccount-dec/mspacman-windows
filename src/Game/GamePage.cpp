@@ -118,8 +118,9 @@ bool GamePage::IsKindOf(ClassDesc *desc)
 bool GamePage::LoadMaze(int stage)
 {
     String name = CProgressData::GetInstance()->GetMazeName(stage);
-    if (name == m_sMazeName)
+    if (name == m_sMazeName && !m_bMazeChanged)
         return false;
+    m_bMazeChanged = false;
     m_sMazeName = name;
     delete m_pMaze;
     m_pMaze = new Maze();
@@ -161,6 +162,7 @@ void GamePage::PrepareMazeWidget()
 {
     CBridge *bridge = CBridge::GetInstance();
     bridge->m_pGameLoop->m_Layout.m_nBelowFruit = 0;
+    bridge->m_pGameLoop->m_Layout.m_BigFruit = nwRectT<int>(0, 0, 0, 0);
     DeleteAllChildren();
     m_pMaze->Decorate();
     if (bridge->m_nHeight < bridge->m_nWidth)
@@ -171,6 +173,18 @@ void GamePage::PrepareMazeWidget()
     m_pBlinkMazeWidget = MakeMazeWidget(MAZE_BLINK);
     m_pBlinkMazeWidget->Show(false);
     bridge->m_pGameLoop->m_Layout.InitGameLayoutCommon();
+}
+
+void GamePage::ShowChangedMaze(bool colors)
+{
+    m_bMazeChanged = true;
+    for (MazeWidget *widget : { m_pMazeWidget, m_pBlinkMazeWidget }) {
+        if (widget == nullptr)
+            continue;
+        if (colors)
+            widget->ReplaceColors();
+        widget->DrawInEveryFrame();
+    }
 }
 
 // part of PrepareMazeWidget in the game
@@ -307,6 +321,8 @@ bool GamePage::OnTouch(TouchOutputEvent *event)
     if (PacManTEWindow::m_bIsInputControllerConnected)
         return false;
     if (event->m_eType != -1 && event->m_eType < 10) {
+        if (Scripts::OnTouch(event->m_iX, event->m_iY, event->m_eType == 0 ? "down" : event->m_eType == 2 ? "move" : "up"))
+            return true;
         int phase = event->m_eType == 0 ? CBridge::TOUCH_BEGAN : event->m_eType == 2 ? CBridge::TOUCH_MOVED : CBridge::TOUCH_ENDED;
         CBridge::GetInstance()->HandleTouch(phase, event->m_iX, event->m_iY);
     }
@@ -470,4 +486,5 @@ void GamePage::AddBigFruit()
     layer->SetPos(zone.left + (width - size) / 2, zone.top);
     layer->SetSize(size, size);
     bridge->m_pGameLoop->m_Layout.m_nBelowFruit = zone.top + size;
+    bridge->m_pGameLoop->m_Layout.m_BigFruit = nwRectT<int>(zone.left, zone.top, width, size);
 }

@@ -35,8 +35,6 @@ public:
     };
 
     enum {
-        WIDTH = CGameSettings::MAP_COLUMNS * 8,     // the map's, in the characters' units
-        HEIGHT = CGameSettings::MAP_ROWS * 8,
         WRAP_X = 1,     // CheckWrapAround's: beside the maze
         WRAP_Y = 2      // above or below it
     };
@@ -44,7 +42,7 @@ public:
     CGameSettings *m_pSettings;                         // 0x00: the game loop's
     std::vector<Tunnel> m_Tunnels;                      // 0x08 to 0x68
     std::vector<Point> m_PowerPellets;                  // 0x98 and 0xc8: their cells in the map
-    unsigned char m_Map[CGameSettings::MAP_SIZE];       // 0xf8: as the stage starts
+    unsigned char m_Map[CGameSettings::MOST_MAP_SIZE];  // 0xf8: as the stage starts
     int m_nPellets;                                     // 0x558: how many there are at the start
     GhostStart m_GhostStarts[4];
     int m_nNestTop;                                     // 0x6ac: between these two they go up and down
@@ -71,12 +69,22 @@ public:
     void PlaySiren();
     void StopSirens();
     void StartPower();
+    void CatchGhost(int number);
     void SavePelletsConfiguration();
     void CheckGhostsExitHomeCounters();
     void UpdateDifficultyFlags();
     int CalcPath(Point from, int direction, Point to, bool checkNoTurns, unsigned char *waysTaken);
     int CalcRandomPath(Point from, int direction);
+    bool IsNoTurn(Point tile, int direction);
+    int FindWayIntoView(Point from, bool checkNoTurns);
+    int FindWay(int from, int to, int &length, int notFirst = -1, bool pastPower = true);
 
+    // the map's size, with two cells of room around the maze. (New: the game's is always 32x35.)
+    static int GetMapColumns();
+    static int GetMapRows();
+    static int GetMapSize();
+    static int GetWidth();      // in the characters' units
+    static int GetHeight();
     static Point EditorTile2GameTile(int x, int y);
     static Point VRAM2TilePos(int index);
     static int TilePos2VRAM(int x, int y);

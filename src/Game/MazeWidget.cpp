@@ -1,11 +1,13 @@
 // MazeWidget, from libfmk.so (arm64). Addresses are Ghidra's (image base 0x100000).
 #include "Game/MazeWidget.h"
+#include "Game/Camera.h"
 #include "NamcoWorks/Grin/Desktop.h"
 #include "NamcoWorks/System/Importers/ImageImporter.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include "NamcoWorks/System/Reflection/ClassLibrary.h"
 #include "NamcoWorks/System/Rendering/RenderContext.h"
 #include "NamcoWorks/System/Rendering/Renderer.h"
+#include <algorithm>
 #include <cstring>
 
 using NamcoWorks::Grin::Appearance;
@@ -29,7 +31,9 @@ MazeWidget::MazeWidget() : Widget("Widget"), m_pMaze(nullptr), m_ePhase(MAZE_NOR
 MazeWidget::MazeWidget(Maze *maze, MazeBlinkPhase phase) : Widget("Widget"), m_pMaze(maze), m_ePhase(phase), m_pTiles(new ImageData())
 {
     SetReceiveInput(false);
-    SetSize(maze->m_nWidth * maze->m_Tileset.m_nTileSize, maze->m_nHeight * maze->m_Tileset.m_nTileSize);
+    // new: of a large maze only as much as is seen
+    SetSize(std::min((int)Camera::COLUMNS, maze->m_nWidth) * maze->m_Tileset.m_nTileSize,
+            std::min((int)Camera::ROWS, maze->m_nHeight) * maze->m_Tileset.m_nTileSize);
     ImageData *image = maze->m_Tileset.m_pSprite->m_pImage;
     m_pTiles->m_iWidth = (int)image->m_iWidth;
     m_pTiles->m_iHeight = (int)image->m_iHeight;
@@ -37,7 +41,6 @@ MazeWidget::MazeWidget(Maze *maze, MazeBlinkPhase phase) : Widget("Widget"), m_p
     m_pTiles->m_nTextureHeight = image->m_nTextureHeight;
     size_t size = (size_t)((int)image->m_iWidth * (int)image->m_iHeight * 4);
     m_pTiles->m_pPixels = new unsigned char[size];
-    memcpy(m_pTiles->m_pPixels, image->m_pPixels, size);
     ReplaceColors();
     if (Renderer::m_pKernelModuleInst != nullptr)
         Renderer::m_pKernelModuleInst->CreateTexture(m_pTiles);
@@ -78,6 +81,8 @@ bool MazeWidget::IsKindOf(ClassDesc *desc)
 // 0x30e22c: only pixels that have exactly one of the colours
 void MazeWidget::ReplaceColors()
 {
+    ImageData *image = m_pMaze->m_Tileset.m_pSprite->m_pImage;
+    memcpy(m_pTiles->m_pPixels, image->m_pPixels, (size_t)((int)image->m_iWidth * (int)image->m_iHeight * 4));
     unsigned char *end = m_pTiles->m_pPixels + (int)m_pTiles->m_iWidth * (int)m_pTiles->m_iHeight * 4;
     for (unsigned char *pixel = m_pTiles->m_pPixels; pixel < end; pixel += 4) {
         for (const Tileset::ReplacePair &pair : m_pMaze->m_Tileset.m_Colors[m_ePhase]) {
@@ -99,7 +104,9 @@ void MazeWidget::OnPaint(Renderer *renderer, Appearance *)
     ImageData *image = sprite->m_pImage;
     sprite->m_pImage = m_pTiles;
     renderer->EnableStencil(false);
-    m_pMaze->Render(renderer);
+    int cameraX, cameraY;
+    Camera::GetOffset(cameraX, cameraY);
+    m_pMaze->Render(renderer, cameraX, cameraY, m_Layout.right - m_Layout.left, m_Layout.bottom - m_Layout.top);
     sprite->m_pImage = image;
 }
 
@@ -114,14 +121,22 @@ bool MazeWidget::PrepareWidgetForRenderToTexture(bool prepare)
     return prepare;
 }
 
-// 0x410a78. (New: when the driver cannot draw into a texture, the picture is drawn in every frame instead.)
+// 0x410a78. (New: when the driver cannot draw into a texture, or the maze scrolls, the picture is drawn in every frame instead.)
 void MazeWidget::Precache()
 {
     if (Renderer::m_pKernelModuleInst == nullptr)
         return;
     Show(true);
+    if (Camera::IsNeeded())
+        return;
     Desktop::m_pInstance->PrerenderItem(this, Renderer::m_pKernelModuleInst, true);
-    if (RenderContext::m_bOffscreenWorks)
+    if (!RenderContext::m_bOffscreenWorks)
+        DrawInEveryFrame();
+}
+
+void MazeWidget::DrawInEveryFrame()
+{
+    if (Renderer::m_pKernelModuleInst == nullptr || m_pPrerendered == nullptr)
         return;
     Desktop::m_pInstance->RemovePrerenderedItem(this);
     Renderer::m_pKernelModuleInst->DestroyTexture(m_pPrerendered);

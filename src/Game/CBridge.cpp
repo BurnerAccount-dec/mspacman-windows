@@ -5,6 +5,7 @@
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
 #include "Mods/Effects.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Configuration/DeviceProfile.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include <cmath>
@@ -170,6 +171,7 @@ void CBridge::OnUpdate(int ticks)
         if (0 < m_nResumeTime)
             return;
         SoundLoader::GetInstance()->ResumePausedSounds();
+        Scripts::OnPause(false);
         if (m_Settings.m_nState == CGameLoop::STATE_PLAYING)
             m_pGameLoop->PostEyesSound();
     }
@@ -187,7 +189,9 @@ void CBridge::SetGoToMenu(int menu)
 // 0x2c38a4. (New: scripts can change what the keys mean.)
 void CBridge::HandleNonTouch(unsigned int key)
 {
-    m_uKeys = Effects::GetKey(key);
+    key = Scripts::OnDirection(Effects::GetKey(key));
+    if (key != 0)
+        m_uKeys = key;
 }
 
 // 0x2c3280: on the way she already goes
@@ -268,9 +272,9 @@ bool CBridge::isPath(int direction, int turn)
         tile = CMaze::VRAM2TilePos(index);
         int tunnel = CMaze::CheckWrapAround(tile.x, tile.y);
         if (tunnel == CMaze::WRAP_X)
-            index = CMaze::TilePos2VRAM(CGameSettings::MAP_COLUMNS - 1 - last.x, last.y);
+            index = CMaze::TilePos2VRAM(CMaze::GetMapColumns() - 1 - last.x, last.y);
         else if (tunnel == CMaze::WRAP_Y)
-            index = CMaze::TilePos2VRAM(last.x, CGameSettings::MAP_ROWS - 1 - last.y);
+            index = CMaze::TilePos2VRAM(last.x, CMaze::GetMapRows() - 1 - last.y);
     } while (index != start);
     return false;
 }

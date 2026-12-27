@@ -29,6 +29,8 @@ static const float TURN = 6.2831853f;
 Effects::View Effects::m_View;
 float Effects::m_fSpeed = 1.0f;
 int Effects::m_eControls;
+bool Effects::m_bHidden[PARTS];
+int Effects::m_nRealTime;
 float Effects::m_fTimeLeft;
 std::string Effects::m_sDisguises[CHARACTERS];
 std::string Effects::m_sText;
@@ -60,6 +62,8 @@ void Effects::Reset()
     m_eControls = CONTROLS_NORMAL;
     for (std::string &disguise : m_sDisguises)
         disguise.clear();
+    for (bool &hidden : m_bHidden)
+        hidden = false;
     m_nTextTime = 0;
     m_bLastKnown = false;
 }
@@ -84,8 +88,14 @@ unsigned int Effects::GetKey(unsigned int key)
     return key;
 }
 
+bool Effects::IsHidden(int part)
+{
+    return m_bHidden[part] && ModFolder::IsInUse();
+}
+
 void Effects::Update(int ticks)
 {
+    m_nRealTime = ticks;
     m_nTextTime = std::max(0, m_nTextTime - ticks);
     m_nEchoTime = m_nEchoTime + ticks;
 }

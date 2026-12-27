@@ -52,6 +52,7 @@ public:
         int m_nScene;               // 0x490: the one after it, from 1; 0 for none
         std::vector<Fruit> m_Fruits;            // 0x520, 0x550: one of them comes
         std::vector<int> m_FruitShownAfter;     // 0x5e0: this many pellets, each time
+        bool m_bFruitFromNest;                  // new: it appears above the nest and looks for a power pellet, see CFruitAI
     };
 
     int m_nLoopStart;                                       // 0x00: the maze that follows the last one

@@ -3,13 +3,18 @@
 #include "Game/CBridge.h"
 #include "Game/CProgressData.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
+#include "NamcoWorks/System/Rendering/Renderer.h"
 #include "NamcoWorksApi/Math/Utils.h"
 
-enum { BOUNCE_TIME = 150 };
+using NamcoWorks::System::Rendering::Renderer;
+using NamcoWorksApi::Types::Color;
+
+enum { BOUNCE_TIME = 150, BURST_TIME = 500 };
 
 // 0x2c6e8c
-CFruitAI::CFruitAI() : m_nBounce(0), m_nWaypoint(0), m_nBounceTime(0), m_Waypoints()
+CFruitAI::CFruitAI() : m_nBounce(0), m_nWaypoint(0), m_nBounceTime(0), m_Waypoints(), m_nBurstTime(0)
 {
 }
 
@@ -30,6 +35,7 @@ void CFruitAI::InitState()
     m_eDead = DEAD_NOT;
     m_nX = m_nY = 0;
     m_nBounceTime = 0;
+    m_nBurstTime = 0;
     SetNextDirection(CStageData::DIRECTION_LEFT);
     m_nDirection = m_nNextDirection;
     m_Step = m_NextStep;
@@ -44,6 +50,7 @@ bool CFruitAI::CanGetUpdate()
 // 0x2c3174
 void CFruitAI::RunSingleFrame(int ticks)
 {
+    m_nBurstTime = m_nBurstTime - ticks < 0 ? 0 : m_nBurstTime - ticks;
     m_nBounceTime = m_nBounceTime - ticks;
     if (0 < m_nBounceTime)
         return;
@@ -56,6 +63,10 @@ void CFruitAI::RunSingleMove()
 {
     if (!m_pMaze->m_pSettings->m_Puckman.m_bDead && m_nBounce == 0)
         SoundLoader::GetInstance()->PlayIfSilent(SoundLoader::SOUND_FRUIT_BOUNCE);
+    if (IsFromNest()) {
+        RunFromNest();
+        return;
+    }
     const CMaze::Point &waypoint = m_Waypoints[m_nWaypoint];
     if (m_Next.x == waypoint.x && m_Next.y == waypoint.y) {
         if (m_nWaypoint < 3) {
@@ -80,6 +91,13 @@ void CFruitAI::Remove()
 // 0x2c5c20
 void CFruitAI::GhostMoveInNormalState()
 {
+    if (IsFromNest()) {
+        if (m_pMaze->m_pSettings->m_Vram[GetIndex(m_Waypoints[3])] != CProgressData::TILE_POWER_PELLET)
+            m_Waypoints[3] = FindPowerPellet();         // she ate it
+        bool there = m_Next.x == m_Waypoints[m_nWaypoint].x && m_Next.y == m_Waypoints[m_nWaypoint].y;
+        SetNextDirection(FindWay(m_Waypoints[there && m_nWaypoint < 3 ? m_nWaypoint + 1 : m_nWaypoint]));
+        return;
+    }
     SetNextDirection(m_pMaze->CalcPath(m_Next, m_nNextDirection, m_Waypoints[m_nWaypoint], true, nullptr));
 }
 
@@ -105,7 +123,13 @@ bool CFruitAI::Appear()
     static const CMaze::Point exits[4] = {{3, 0}, {0, -2}, {-2, 0}, {0, 3}};    // 0x4afd50, 0x4afd60
     CGameSettings *settings = m_pMaze->m_pSettings;
     const std::vector<CMaze::Tunnel> &tunnels = m_pMaze->m_Tunnels;
-    if (settings->m_Puckman.m_bDead || settings->m_bFruitShown || tunnels.empty())
+    if (settings->m_Puckman.m_bDead || settings->m_bFruitShown)
+        return false;
+    if (IsFromNest()) {
+        AppearAboveNest();
+        return true;
+    }
+    if (tunnels.empty())
         return false;
     m_nWaypoint = 0;
     const CMaze::Tunnel &in = tunnels[(size_t)NamcoWorksApi::Math::Rand::GenInt((int)tunnels.size())];
@@ -125,6 +149,144 @@ bool CFruitAI::Appear()
     settings->m_bFruitShown = true;
     return true;
 }
+
+// ---------------------------------------------------------------- new: from the nest to a power pellet
+
+bool CFruitAI::IsFromNest()
+{
+    return CProgressData::GetInstance()->GetStage(m_pMaze->m_pSettings->m_nLevel).m_bFruitFromNest;
+}
+
+int CFruitAI::GetIndex(CMaze::Point tile)
+{
+    return CMaze::TilePos2VRAM(tile.x, tile.y);
+}
+
+// above the nest's door, where Blinky is at first, with three places to go to before the power pellet
+void CFruitAI::AppearAboveNest()
+{
+    const CMaze::GhostStart &door = m_pMaze->m_GhostStarts[BLINKY];
+    m_nWaypoint = 0;
+    m_Tile = m_Next = door.m_Tile;
+    m_nX = door.m_Place.x;
+    m_nY = door.m_Place.y;
+    SetNextDirection(NamcoWorksApi::Math::Rand::GenInt(2) == 0 ? CStageData::DIRECTION_LEFT : CStageData::DIRECTION_RIGHT);
+    m_nDirection = m_nNextDirection;
+    m_Step = m_NextStep;
+    if (m_nDirection == CStageData::DIRECTION_RIGHT)
+        m_Next.x = m_Next.x + m_Step.x;     // it is between two cells
+    CMaze::Point from = door.m_Tile;
+    for (int i = 0; i < 3; i++)
+        from = m_Waypoints[i] = FindPlace(from);
+    m_Waypoints[3] = FindPowerPellet();
+    CBridge::GetInstance()->m_pGameLoop->InitFruitDataForTheCurrentStage();
+    m_pMaze->m_pSettings->m_bFruitShown = true;
+}
+
+// any road that is not near
+CMaze::Point CFruitAI::FindPlace(CMaze::Point from)
+{
+    enum { TRIES = 50, FAR_AWAY = 15 };
+    const CStageData *stage = CStageData::GetInstance();
+    for (int i = 0; i < TRIES; i++) {
+        CMaze::Point tile = CMaze::EditorTile2GameTile(NamcoWorksApi::Math::Rand::GenInt(stage->m_nColumns), NamcoWorksApi::Math::Rand::GenInt(stage->m_nRows));
+        unsigned char cell = m_pMaze->m_pSettings->m_Vram[GetIndex(tile)];
+        if (cell == CProgressData::TILE_WALL || cell == CProgressData::TILE_POWER_PELLET)
+            continue;
+        int length;
+        m_pMaze->FindWay(GetIndex(from), GetIndex(tile), length);
+        if (FAR_AWAY <= length)
+            return tile;
+    }
+    return from;
+}
+
+// any that is left; else the nest's door, where it gets away
+CMaze::Point CFruitAI::FindPowerPellet()
+{
+    std::vector<CMaze::Point> pellets;
+    for (int i = 0; i < CMaze::GetMapSize(); i++) {
+        if (m_pMaze->m_pSettings->m_Vram[i] == CProgressData::TILE_POWER_PELLET)
+            pellets.push_back(CMaze::VRAM2TilePos(i));
+    }
+    if (pellets.empty())
+        return m_pMaze->m_GhostStarts[BLINKY].m_Tile;
+    return pellets[(size_t)NamcoWorksApi::Math::Rand::GenInt((int)pellets.size())];
+}
+
+// from the next cell on, not back, and around the other power pellets when it can
+int CFruitAI::FindWay(CMaze::Point to)
+{
+    int length;
+    int way = m_pMaze->FindWay(GetIndex(m_Next), GetIndex(to), length, m_nNextDirection ^ 2, false);
+    if (way == -1)
+        way = m_pMaze->FindWay(GetIndex(m_Next), GetIndex(to), length, m_nNextDirection ^ 2);
+    return way != -1 ? way : m_pMaze->CalcRandomPath(m_Next, m_nNextDirection);
+}
+
+void CFruitAI::RunFromNest()
+{
+    CGameSettings *settings = m_pMaze->m_pSettings;
+    if ((settings->m_uStepBit & 0x22222222) == 0)
+        return;
+    Move();
+    unsigned char &cell = settings->m_Vram[GetIndex(m_Tile)];
+    if (cell == CProgressData::TILE_POWER_PELLET) {
+        Burst();
+        return;
+    }
+    if (cell == CProgressData::TILE_PELLET)
+        cell = CProgressData::TILE_FAT_PELLET;
+    if (m_Tile.x != m_Waypoints[m_nWaypoint].x || m_Tile.y != m_Waypoints[m_nWaypoint].y)
+        return;
+    if (m_nWaypoint < 3) {
+        m_nWaypoint = m_nWaypoint + 1;
+    } else {
+        settings->m_bFruitEaten = false;    // there was no power pellet left
+        Remove();
+    }
+}
+
+// With the power pellet. That one does not have to be eaten any more.
+void CFruitAI::Burst()
+{
+    CGameSettings *settings = m_pMaze->m_pSettings;
+    int index = GetIndex(m_Tile);
+    settings->m_Vram[index] = settings->m_PlayerPellets[index] = CProgressData::TILE_ROAD;
+    settings->m_nPellets = settings->m_nPellets - 1;
+    settings->m_bFruitEaten = false;
+    m_nBurstTime = BURST_TIME;
+    Remove();
+    SoundLoader::GetInstance()->PlaySound(SoundLoader::SOUND_PELLET_FRUIT);
+    Scripts::OnFruitBurst(m_Tile);
+}
+
+// before the places it still has to go to
+void CFruitAI::GoTo(CMaze::Point tile)
+{
+    if (m_nWaypoint == 3)
+        m_nWaypoint = 2;
+    m_Waypoints[m_nWaypoint] = tile;
+}
+
+// eight sparks in the power pellets' colour
+void CFruitAI::DrawBurst(Renderer *renderer)
+{
+    static const int sides[8][2] = { { 10, 0 }, { 7, 7 }, { 0, 10 }, { -7, 7 }, { -10, 0 }, { -7, -7 }, { 0, -10 }, { 7, -7 } };
+    if (m_nBurstTime == 0)
+        return;
+    int cell = CBridge::GetInstance()->m_nTileSize;
+    int size = cell * m_nBurstTime / BURST_TIME / 2 + 1;
+    int distance = cell * 2 * (BURST_TIME - m_nBurstTime) / BURST_TIME;
+    CMaze::Point place = CMaze::WorldToScreenCoordinates(m_nX, m_nY);
+    renderer->PushColor();
+    renderer->SetColor(Color(CStageData::GetInstance()->m_PelletColors[1]));
+    for (const int *side : sides)
+        renderer->FillRect(place.x + distance * side[0] / 10 - size / 2, place.y + distance * side[1] / 10 - size / 2, size, size);
+    renderer->PopColor();
+}
+
+// ---------------------------------------------------------------- drawing
 
 // 0x40a1e4
 void CFruitAI::Draw()

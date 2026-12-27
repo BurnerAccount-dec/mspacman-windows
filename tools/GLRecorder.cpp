@@ -715,6 +715,11 @@ static void *Proc(const char *name)
     return nullptr;
 }
 
+void GLRecorderForget()
+{
+    g_log.clear();
+}
+
 void GLRecorderLog(const char *format)
 {
     Out(std::string("LOG ") + format);

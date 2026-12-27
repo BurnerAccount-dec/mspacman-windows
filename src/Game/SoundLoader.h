@@ -2,6 +2,7 @@
 // them with a library of its own; here AudioMixer does it.
 #pragma once
 #include "Platform/AudioMixer.h"
+#include <string>
 
 class SoundLoader
 {
@@ -24,7 +25,10 @@ public:
         SOUND_FRUIT_BOUNCE = 0x12,
         SOUND_BONUS_SCORE = 0x13,   // these two are for the packs' mazes
         SOUND_PELLET_FRUIT = 0x14,
-        SOUND_COUNT = 0x15
+        SOUND_COUNT = 0x15,
+        SOUND_EAT_FAT = SOUND_COUNT,        // new: SOUND_EAT_CYCLE, lower, for fat pellets
+        SOUND_OWN,                          // new: the first of a player's own
+        SOUND_ALL = AudioMixer::SOUNDS
     };
 
     SoundLoader();
@@ -34,12 +38,20 @@ public:
     void PlaySound(int sound);
     void PlayIfSilent(int sound);
     void StopSound(int sound);
+    void Eat(bool fat);         // new: either of the two sounds goes on
+    void StopEating();
     void StopAllSounds();
     void PauseSounds();
     void ResumePausedSounds();
     bool IsSoundPlaying(int sound);
     bool IsSoundPaused(int sound);
     void PreUpdate(int ticks);
+    // new: for scripts
+    int LoadOwn(const std::string &data);       // its number, or -1 for a kind it does not know, or one too many
+    void UnloadOwn();
+    void SetVolume(int sound, float volume);
+    void SetLoop(int sound, bool loop);
+    void SetPitch(int sound, float pitch);
     void PostUpdate();
 
 private:
@@ -51,7 +63,8 @@ private:
         int m_eWanted;      // 0x1c
     };
 
-    Sound m_Sounds[SOUND_COUNT];
+    Sound m_Sounds[SOUND_ALL];
+    int m_nOwn;
     AudioMixer m_Mixer;
     AudioDevice *m_pDevice;
 

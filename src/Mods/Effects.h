@@ -30,16 +30,20 @@ public:
 
     enum { CONTROLS_NORMAL, CONTROLS_TURNED, CONTROLS_REVERSED };      // by how many quarters
     enum { PLAYER = 4, CHARACTERS = 5 };    // the monsters are 0 to 3
+    enum { DOTS = CHARACTERS, FRUIT, WALLS, SCORE, LIVES, STAGES, ARROWS, PARTS };      // what else can be hidden
 
     static View m_View;
     static float m_fSpeed;                  // of the game
     static int m_eControls;
+    static bool m_bHidden[PARTS];
+    static int m_nRealTime;                 // the last frame's
 
     static void Reset();
     static int GetGameTime(int ticks);                          // how long a frame is for the game
     static unsigned int GetKey(unsigned int key);               // what a key means now
     static bool SetDisguise(int character, const char *as);     // null for none. False when there is no such picture
     static bool DrawDisguise(int character, int direction, int frame, int x, int y);    // false when it has none
+    static bool IsHidden(int part);
     static void ShowText(const char *text, int time);
     static void Update(int ticks);
     static void Paint(NamcoWorks::System::Rendering::Renderer *renderer);

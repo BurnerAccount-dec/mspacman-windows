@@ -1,5 +1,6 @@
 // New, not in the game: see MazeFile.h.
 #include "Mods/MazeFile.h"
+#include "Game/CGameSettings.h"
 #include "Game/Maze.h"
 #include "NamcoWorks/System/Text/JSON.h"
 #include <cstdio>
@@ -32,7 +33,7 @@ static const char ROAD_CHARACTERS[] = " .oO*_,P";
 enum { NEST_WIDTH = 8, NEST_HEIGHT = 5, NEST_LEFT_OF_DOOR = 3 };
 
 // the tiles, as all of the game's own mazes number them
-enum { TILE_ROAD = 0, TILE_INTERIOR = 1, TILE_EXTERIOR = 4, TILE_NEST_ROAD = 49 };
+enum { TILE_ROAD = 0, TILE_INTERIOR = 1, TILE_EXTERIOR = 4, TILE_NEST_TOP_LEFT = 37, TILE_NEST_ROAD = 49 };
 
 static const struct { const char *name, *animation; } TILES[] = {
     { "ROAD", "road" }, { "INTERIOR", "interior" }, { "TRANSITIONAL_ADD", "transitional" }, { "TRANSITIONAL_DEL", "transitional" },
@@ -100,7 +101,7 @@ static void SetColors(Maze &maze, const unsigned int colors[COLORS])
 }
 
 // "#rrggbb"
-static bool ReadColor(const std::string &text, unsigned int &color)
+bool MazeFile::ReadColor(const std::string &text, unsigned int &color)
 {
     if (text.size() != 7 || text[0] != '#' || text.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos)
         return false;
@@ -110,7 +111,12 @@ static bool ReadColor(const std::string &text, unsigned int &color)
 
 // ---------------------------------------------------------------- the maze's plan
 
-typedef std::vector<std::string> Rows;
+typedef std::vector<std::string> Rows;      // all of the same length
+
+static int GetColumns(const Rows &rows)
+{
+    return (int)rows[0].size();
+}
 
 static std::string At(int x, int y)
 {
@@ -129,7 +135,7 @@ static bool IsRoad(char character)
 // what is outside of the plan is neither road nor wall
 static char GetCell(const Rows &rows, int x, int y)
 {
-    return 0 <= x && x < MazeFile::COLUMNS && 0 <= y && y < MazeFile::ROWS ? rows[(size_t)y][(size_t)x] : BORDER;
+    return 0 <= x && x < GetColumns(rows) && 0 <= y && y < (int)rows.size() ? rows[(size_t)y][(size_t)x] : BORDER;
 }
 
 // the left half of the nest's door, and whether the nest is whole, with a road all around it
@@ -137,8 +143,8 @@ static bool FindNest(const Rows &rows, int &doorX, int &doorY, std::string &erro
 {
     int doors = 0;
     int cells = 0;
-    for (int y = 0; y < MazeFile::ROWS; y++) {
-        for (int x = 0; x < MazeFile::COLUMNS; x++) {
+    for (int y = 0; y < (int)rows.size(); y++) {
+        for (int x = 0; x < GetColumns(rows); x++) {
             char cell = rows[(size_t)y][(size_t)x];
             cells += cell == NEST || cell == DOOR ? 1 : 0;
             if (cell != DOOR)
@@ -174,15 +180,15 @@ static bool FindNest(const Rows &rows, int &doorX, int &doorY, std::string &erro
 }
 
 // The tile of a wall, from what is around it: a side that is next to a road has a line, and so has a corner that is. (It gives the
-// same tiles as all of the game's own mazes have.)
-static int GetWallTile(const Rows &rows, int x, int y, std::string &error)
+// same tiles as all of the game's own mazes have. A script's walls can also be thin, which these pictures are not made for.)
+static int GetWallTile(const Rows &rows, int x, int y, std::string &error, bool strict = true)
 {
     char self = GetCell(rows, x, y);
     auto road = [&](int dx, int dy) { return IsRoad(GetCell(rows, x + dx, y + dy)); };
     auto wall = [&](int dx, int dy) { return GetCell(rows, x + dx, y + dy) == WALL; };
     bool up = road(0, -1), down = road(0, 1), left = road(-1, 0), right = road(1, 0);
     bool upLeft = road(-1, -1), upRight = road(1, -1), downLeft = road(-1, 1), downRight = road(1, 1);
-    if ((up && down) || (left && right)) {
+    if (strict && ((up && down) || (left && right))) {
         error = At(x, y) + ": a wall has to be at least two cells thick";
         return -1;
     }
@@ -208,7 +214,7 @@ static int GetWallTile(const Rows &rows, int x, int y, std::string &error)
         return downRight ? 18 : 22;
     if (wall(-1, 0) && (upLeft || downLeft))
         return downLeft ? 20 : 24;
-    if (wall(0, 1) || wall(0, -1) || wall(1, 0) || wall(-1, 0)) {
+    if (strict && (wall(0, 1) || wall(0, -1) || wall(1, 0) || wall(-1, 0))) {
         error = At(x, y) + ": a wall that is joined to the border cannot be more than two cells wide there";
         return -1;
     }
@@ -223,18 +229,18 @@ static bool HasDot(char cell)
 // a road that leaves the maze has to come in again at the other side
 static bool CheckTunnels(const Rows &rows, std::string &error)
 {
-    for (int y = 0; y < MazeFile::ROWS; y++) {
-        for (int x = 0; x < MazeFile::COLUMNS; x++) {
-            bool side = x == 0 || x == MazeFile::COLUMNS - 1;
-            bool end = y == 0 || y == MazeFile::ROWS - 1;
+    for (int y = 0; y < (int)rows.size(); y++) {
+        for (int x = 0; x < GetColumns(rows); x++) {
+            bool side = x == 0 || x == GetColumns(rows) - 1;
+            bool end = y == 0 || y == (int)rows.size() - 1;
             if ((!side && !end) || !IsRoad(GetCell(rows, x, y)))
                 continue;
             if (side && end) {
                 error = At(x, y) + ": a tunnel cannot be in a corner";
                 return false;
             }
-            int otherX = side ? MazeFile::COLUMNS - 1 - x : x;
-            int otherY = end ? MazeFile::ROWS - 1 - y : y;
+            int otherX = side ? GetColumns(rows) - 1 - x : x;
+            int otherY = end ? (int)rows.size() - 1 - y : y;
             if (!IsRoad(GetCell(rows, otherX, otherY))) {
                 error = At(x, y) + ": the tunnel has no other end; there has to be a road at " + At(otherX, otherY) + " too";
                 return false;
@@ -247,14 +253,14 @@ static bool CheckTunnels(const Rows &rows, std::string &error)
 // there are dots, and she can get to all of them
 static bool CheckDots(const Rows &rows, int startX, int startY, std::string &error)
 {
-    std::vector<std::vector<bool>> reached(MazeFile::ROWS, std::vector<bool>(MazeFile::COLUMNS, false));
+    std::vector<std::vector<bool>> reached(rows.size(), std::vector<bool>(rows[0].size(), false));
     std::vector<std::pair<int, int>> next(1, { startX, startY });
     reached[(size_t)startY][(size_t)startX] = true;
     for (size_t i = 0; i < next.size(); i++) {
         static const int steps[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
         for (const int *step : steps) {
-            int x = (next[i].first + step[0] + MazeFile::COLUMNS) % MazeFile::COLUMNS;
-            int y = (next[i].second + step[1] + MazeFile::ROWS) % MazeFile::ROWS;
+            int x = (next[i].first + step[0] + GetColumns(rows)) % GetColumns(rows);
+            int y = (next[i].second + step[1] + (int)rows.size()) % (int)rows.size();
             if (reached[(size_t)y][(size_t)x] || !IsRoad(GetCell(rows, x, y)))
                 continue;
             reached[(size_t)y][(size_t)x] = true;
@@ -262,8 +268,8 @@ static bool CheckDots(const Rows &rows, int startX, int startY, std::string &err
         }
     }
     int dots = 0;
-    for (int y = 0; y < MazeFile::ROWS; y++) {
-        for (int x = 0; x < MazeFile::COLUMNS; x++) {
+    for (int y = 0; y < (int)rows.size(); y++) {
+        for (int x = 0; x < GetColumns(rows); x++) {
             if (!HasDot(GetCell(rows, x, y)))
                 continue;
             dots++;
@@ -295,16 +301,21 @@ static bool ReadRows(const JSONValue &root, Rows &rows, std::string &error)
         error = "there is no \"maze\", the list of its rows";
         return false;
     }
-    if (list->m_Items.size() != MazeFile::ROWS) {
-        error = "the maze has " + std::to_string(list->m_Items.size()) + " rows, but it has to have 31";
+    if (list->m_Items.size() < MazeFile::ROWS || CGameSettings::MOST_ROWS < list->m_Items.size()) {
+        error = "the maze has " + std::to_string(list->m_Items.size()) + " rows, but it has to have from 31 to 93";
         return false;
     }
     static const std::string known = std::string(ROAD_CHARACTERS) + (char)BORDER + (char)WALL + (char)NEST + (char)DOOR;
     for (const auto &item : list->m_Items) {
         const std::string &row = item.second.m_sString;
         rows.push_back(row);
-        if (row.size() != MazeFile::COLUMNS) {
-            error = "row " + std::to_string(rows.size()) + " has " + std::to_string(row.size()) + " characters, but it has to have 28";
+        std::string has = "row " + std::to_string(rows.size()) + " has " + std::to_string(row.size()) + " characters, but ";
+        if (rows.size() == 1 && (row.size() < MazeFile::COLUMNS || CGameSettings::MOST_COLUMNS < row.size())) {
+            error = has + "it has to have from 28 to 84";
+            return false;
+        }
+        if (row.size() != rows[0].size()) {
+            error = has + "the first one has " + std::to_string(rows[0].size());
             return false;
         }
         size_t unknown = row.find_first_not_of(known);
@@ -353,9 +364,10 @@ bool MazeFile::Read(const std::string &text, Maze &maze, std::string &error)
     if (!ReadRows(root, rows, error) || !FindNest(rows, doorX, doorY, error) || !CheckTunnels(rows, error))
         return false;
 
+    int columns = GetColumns(rows);
     maze = Maze();
-    maze.m_nWidth = COLUMNS;
-    maze.m_nHeight = ROWS;
+    maze.m_nWidth = columns;
+    maze.m_nHeight = (int)rows.size();
     maze.m_nGhosts = monsters;
     SetColors(maze, colors);
     for (size_t i = 0; i < sizeof(TILES) / sizeof(TILES[0]); i++) {
@@ -366,11 +378,11 @@ bool MazeFile::Read(const std::string &text, Maze &maze, std::string &error)
         tile.m_sAnimation = String(TILES[i].animation);
         maze.m_Tileset.m_Tiles.push_back(tile);
     }
-    maze.m_Cells.assign(ROWS, std::vector<Cell>(COLUMNS, Cell()));
+    maze.m_Cells.assign(rows.size(), std::vector<Cell>((size_t)columns, Cell()));
     int starts = 0, startX = 0, startY = 0;
     int nestLeft = doorX - NEST_LEFT_OF_DOOR;
-    for (int y = 0; y < ROWS; y++) {
-        for (int x = 0; x < COLUMNS; x++) {
+    for (int y = 0; y < (int)rows.size(); y++) {
+        for (int x = 0; x < columns; x++) {
             Cell &cell = maze.m_Cells[(size_t)y][(size_t)x];
             char character = GetCell(rows, x, y);
             bool nearNest = nestLeft - 1 <= x && x <= nestLeft + NEST_WIDTH && doorY - 1 <= y && y <= doorY + NEST_HEIGHT;
@@ -434,7 +446,8 @@ static char GetCharacter(const Cell &cell, bool &startAtRight)
     return slow && character == ROAD ? (char)SLOW_ROAD : slow && character == DOT ? (char)SLOW_DOT : character;
 }
 
-std::string MazeFile::Write(const Maze &maze)
+// SetColors the other way round
+static void GetColors(const Maze &maze, unsigned int colors[COLORS])
 {
     auto replacement = [&maze](MazeBlinkPhase phase, unsigned int original) {
         for (const Tileset::ReplacePair &pair : maze.m_Tileset.m_Colors[phase]) {
@@ -443,10 +456,18 @@ std::string MazeFile::Write(const Maze &maze)
         }
         return original;
     };
-    unsigned int colors[COLORS] = { replacement(MAZE_NORMAL, 0xff00ff00), replacement(MAZE_NORMAL, 0xff0000ff),
-                                    replacement(MAZE_NORMAL, 0xffffffff), replacement(MAZE_BLINK, 0xff0000ff) };
+    colors[COLOR_WALL] = replacement(MAZE_NORMAL, 0xff00ff00);
+    colors[COLOR_LINE] = replacement(MAZE_NORMAL, 0xff0000ff);
+    colors[COLOR_DOOR] = replacement(MAZE_NORMAL, 0xffffffff);
+    colors[COLOR_FLASH] = replacement(MAZE_BLINK, 0xff0000ff);
     for (int i = 0; i < 4; i++)
         colors[COLOR_DOT + i] = maze.m_PelletColors[i].GetARGB();
+}
+
+std::string MazeFile::Write(const Maze &maze)
+{
+    unsigned int colors[COLORS];
+    GetColors(maze, colors);
     std::string text = "{\n  \"colors\": {\n";
     for (int i = 0; i < COLORS; i++) {
         char line[64];
@@ -465,4 +486,49 @@ std::string MazeFile::Write(const Maze &maze)
         text += "    \"" + row + (y + 1 == maze.m_Cells.size() ? "\"\n" : "\",\n");
     }
     return text + "  ]\n}\n";
+}
+
+// ---------------------------------------------------------------- for scripts
+
+bool MazeFile::SetWall(Maze &maze, int x, int y, bool wall)
+{
+    Rows rows;
+    for (const std::vector<Cell> &cells : maze.m_Cells) {
+        std::string row;
+        bool startAtRight;
+        for (const Cell &cell : cells)
+            row += GetCharacter(cell, startAtRight);
+        rows.push_back(row);
+    }
+    int tile = maze.m_Cells[(size_t)y][(size_t)x].m_nTile;
+    bool edge = x == 0 || y == 0 || x == GetColumns(rows) - 1 || y == (int)rows.size() - 1;
+    if (edge || TILE_NEST_TOP_LEFT <= tile)     // the nest and the road around it, too
+        return false;
+    rows[(size_t)y][(size_t)x] = (char)(wall ? WALL : ROAD);
+    maze.m_Cells[(size_t)y][(size_t)x].m_nTile = TILE_ROAD;
+    if (wall)
+        maze.m_Cells[(size_t)y][(size_t)x].m_Objects.clear();
+    std::string error;
+    for (int nearY = y - 1; nearY <= y + 1; nearY++) {
+        for (int nearX = x - 1; nearX <= x + 1; nearX++) {
+            char cell = GetCell(rows, nearX, nearY);
+            if (cell == WALL || cell == BORDER)
+                maze.m_Cells[(size_t)nearY][(size_t)nearX].m_nTile = GetWallTile(rows, nearX, nearY, error, false);
+        }
+    }
+    return true;
+}
+
+bool MazeFile::SetColor(Maze &maze, const char *name, unsigned int color)
+{
+    unsigned int colors[COLORS];
+    GetColors(maze, colors);
+    for (int i = 0; i < COLORS; i++) {
+        if (std::string(COLOR_NAMES[i].name) == name) {
+            colors[i] = color;
+            SetColors(maze, colors);
+            return true;
+        }
+    }
+    return false;
 }

@@ -4,6 +4,7 @@
 #include "Game/CProgressData.h"
 #include "Game/CustomMenuPage.h"
 #include "Game/PacManTEWindow.h"
+#include "Mods/Effects.h"
 #include "NamcoWorks/Grin/Layers/ImageLayer.h"
 #include "NamcoWorks/Grin/Standard/RichTextWidget.h"
 #include "NamcoWorks/System/Importers/Font.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <vector>
 
 using NamcoWorks::Grin::Layers::ImageLayer;
 using NamcoWorks::Grin::Standard::RichTextWidget;
@@ -28,10 +30,13 @@ using NamcoWorksApi::Types::String;
 
 enum { MOST_ARROWS = 5, FADE_FROM = 15000, FADE_TIME = 4000 };
 
+bool CGameLayoutCommon::m_bArrowsFade = true;
+
 // 0x3df168
 CGameLayoutCommon::CGameLayoutCommon()
     : m_bPausePressed(false), m_nStageX(0), m_nStageY(0), m_nBelowFruit(0), m_fArrowMove(0.0f), m_fArrowTime(0.0f), m_pPauseSprite(nullptr),
-      m_pJoystickSprite(nullptr), m_nPauseFrame(0), m_nPausePressedFrame(0)
+      m_pJoystickSprite(nullptr), m_nPauseFrame(0), m_nLastWidth(0), m_nLastHeight(0),
+      m_nPausePressedFrame(0)
 {
 }
 
@@ -71,6 +76,10 @@ void CGameLayoutCommon::InitGameLayoutCommon()
 {
     PacManTEWindow *window = PacManTEWindow::GetInstance();
     CBridge *bridge = CBridge::GetInstance();
+    if (bridge->m_nWidth != m_nLastWidth || bridge->m_nHeight != m_nLastHeight)
+        m_fArrowTime = 0.0f;        // new: the arrows show again in a window of another size
+    m_nLastWidth = bridge->m_nWidth;
+    m_nLastHeight = bridge->m_nHeight;
     ComputeStageNumberPosition();
     m_pPauseSprite = window->GetPooledSprite(ResourcesPool::SPRITE_PAUSE_BUTTON);
     bool square = bridge->m_nHeight == bridge->m_nWidth && m_pPauseSprite->GetFrameByName("BUTTON_SQUARE") != -1;
@@ -166,6 +175,13 @@ static float GetArrowShare()
     int longer = std::max(bridge->m_nWidth, bridge->m_nHeight);
     int shorter = std::min(bridge->m_nWidth, bridge->m_nHeight);
     return (float)longer / (float)shorter <= 1.6f ? 0.15f : 0.13f;
+}
+
+// part of 0x3df394
+int CGameLayoutCommon::GetArrowSize()
+{
+    CBridge *bridge = CBridge::GetInstance();
+    return (int)((float)(IsWide() ? Width(bridge->m_RightInside) : Height(bridge->m_BottomInside)) * GetArrowShare());
 }
 
 // 0x3dea24: beside the pause button, or below it in a wide page
@@ -323,10 +339,10 @@ void CGameLayoutCommon::DrawControllerSwipe(Renderer *renderer)
     int direction = bridge->m_Settings.m_Puckman.m_nDirection;
     bool upright = direction == CStageData::DIRECTION_UP || direction == CStageData::DIRECTION_DOWN;
     bool backwards = direction == CStageData::DIRECTION_UP || direction == CStageData::DIRECTION_LEFT;
-    int size = (int)((float)(IsWide() ? Width(bridge->m_RightInside) : Height(bridge->m_BottomInside)) * GetArrowShare());
-    float shown = m_fArrowTime < (float)FADE_FROM ? 1.0f : 1.0f - (m_fArrowTime - (float)FADE_FROM) / (float)FADE_TIME;
+    int size = GetArrowSize();
+    float shown = !m_bArrowsFade || m_fArrowTime < (float)FADE_FROM ? 1.0f : 1.0f - (m_fArrowTime - (float)FADE_FROM) / (float)FADE_TIME;
     for (const Rect &room : m_SwipeArrows) {
-        if (shown <= 0.0f || size <= 0 || bridge->m_bDemo)
+        if (shown <= 0.0f || size <= 0 || bridge->m_bDemo || Effects::IsHidden(Effects::ARROWS))
             break;
         int arrows = std::min((upright ? Height(room) : Width(room)) / size, (int)MOST_ARROWS);
         int length = arrows * size;
@@ -348,6 +364,61 @@ void CGameLayoutCommon::DrawControllerSwipe(Renderer *renderer)
     TextRenderer text(font, 0x7fffffff, 1.0f, 1.0f, 1.0f, 1.0f);
     text.m_Color = Color(Color::WHITE);
     text.DrawString(texts->GetString(String("SWIPE_HINT")), m_SwipeText, 0x40002, nullptr);
+}
+
+// ---------------------------------------------------------------- new: what else there is room for
+
+// all that the arrows can take of it, whichever way they point
+CGameLayoutCommon::Rect CGameLayoutCommon::GetArrowPlace(const Rect &room)
+{
+    int size = GetArrowSize();
+    if (size <= 0 || Width(room) <= 0 || Height(room) <= 0)
+        return Rect();
+    int width = std::min(Width(room) / size, (int)MOST_ARROWS) * size;
+    int height = std::max(1, std::min(Height(room) / size, (int)MOST_ARROWS)) * size;
+    return Rect(room.left + (Width(room) - width) / 2, room.top + (Height(room) - height) / 2, width, height);
+}
+
+// The largest place with this shape beside or below the maze that nothing else is in. Its edges are at the edges of what is there,
+// so all of those are tried. False when there is none.
+bool CGameLayoutCommon::FindRoom(float width, float height, Rect &room)
+{
+    CBridge *bridge = CBridge::GetInstance();
+    int gap = bridge->m_nTileSize / 3;
+    int digit = CGameLoop::GetDigitWidth(bridge->m_pObjects->GetFrameByName("NUMBER_0"));
+    const Rect stage(m_nStageX, m_nStageY, GetObjectWidth("STAGE") + GetObjectWidth("FROM") + digit * 8, bridge->m_nHeight - m_nStageY);
+    std::vector<Rect> taken = { m_PauseButton, stage, m_Joystick, m_SwipeText, m_BigFruit };
+    if (!Effects::IsHidden(Effects::ARROWS)) {
+        taken.push_back(GetArrowPlace(m_SwipeArrows[0]));
+        taken.push_back(GetArrowPlace(m_SwipeArrows[1]));
+    }
+    float best = 0.0f;
+    for (const Rect &zone : { bridge->m_BottomInside, bridge->m_RightInside, bridge->m_LeftInside }) {
+        std::vector<int> lefts(1, zone.left), rights(1, zone.right), tops(1, zone.top), bottoms(1, zone.bottom);
+        for (const Rect &item : taken) {
+            if (Width(item) <= 0 || Height(item) <= 0)
+                continue;
+            lefts.push_back(std::max(zone.left, item.right));
+            rights.push_back(std::min(zone.right, item.left));
+            tops.push_back(std::max(zone.top, item.bottom));
+            bottoms.push_back(std::min(zone.bottom, item.top));
+        }
+        for (int left : lefts) for (int right : rights) for (int top : tops) for (int bottom : bottoms) {
+            float scale = std::min((float)(right - left - gap * 2) / width, (float)(bottom - top - gap * 2) / height);
+            if (right <= left || bottom <= top || scale <= best)
+                continue;
+            bool empty = true;
+            for (const Rect &item : taken)
+                empty = empty && (Width(item) <= 0 || Height(item) <= 0 || right <= item.left || item.right <= left || bottom <= item.top || item.bottom <= top);
+            if (!empty)
+                continue;
+            best = scale;
+            int roomWidth = (int)(width * scale);
+            int roomHeight = (int)(height * scale);
+            room = Rect((left + right - roomWidth) / 2, (top + bottom - roomHeight) / 2, roomWidth, roomHeight);
+        }
+    }
+    return 0.0f < best;
 }
 
 // 0x40b2b8: "stage 1 / 256"

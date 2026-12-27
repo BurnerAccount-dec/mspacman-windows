@@ -7,7 +7,7 @@
 class AudioMixer
 {
 public:
-    enum { SAMPLES_PER_SECOND = 44100, SOUNDS = 0x20 };
+    enum { SAMPLES_PER_SECOND = 44100, SOUNDS = 0x40 };
 
     AudioMixer();
     bool Load(int sound, const unsigned char *data, size_t size, bool loop, float volume);  // false for a kind it does not know
@@ -16,6 +16,10 @@ public:
     void Pause(int sound);
     void Resume(int sound);
     bool IsPlaying(int sound);
+    void SetVolume(int sound, float volume);
+    void SetLoop(int sound, bool loop);
+    void SetPitch(int sound, float pitch);  // 1 as it is; 0.5 is an octave lower, and takes twice as long
+    void Unload(int sound);
     void Mix(short *samples, int count);    // one channel
     void Skip(int milliseconds);            // as if it had been heard
 
@@ -27,9 +31,12 @@ private:
         bool m_bLoop;
         float m_fVolume;
         bool m_bPlaying;
-        size_t m_nNext;     // counted with the repeats
+        double m_fNext;     // counted with the repeats
+        float m_fPitch;
     };
 
+    static double GetLength(const Voice &voice);
+    static float GetSample(const Voice &voice);
     void LoadWave(const unsigned char *data, size_t size, Voice &voice);
     void LoadOgg(const unsigned char *data, size_t size, Voice &voice);
 

@@ -167,6 +167,7 @@ add_library(fmk STATIC
   src/Game/LoadingPage.cpp
   src/Game/App.cpp
   src/Game/CBridge.cpp
+  src/Game/Camera.cpp
   src/Game/CCoffeebreakLoop.cpp
   src/Game/CFruitAI.cpp
   src/Game/CGameLayoutCommon.cpp
@@ -246,7 +247,9 @@ add_library(fmk STATIC
   src/NamcoWorksApi/Split.cpp
   src/Platform/JavaBridge.cpp
   src/zip/zip.cpp
+  src/Mods/Drawing.cpp
   src/Mods/Effects.cpp
+  src/Mods/GameLibrary.cpp
   src/Mods/MazeFile.cpp
   src/Mods/ModFolder.cpp
   src/Mods/Scripts.cpp

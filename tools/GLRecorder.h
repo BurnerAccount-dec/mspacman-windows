@@ -6,3 +6,5 @@
 std::string RunGLScenario(const char *text);
 // adds a "LOG format" line (for a test build that catches the engine's log output)
 void GLRecorderLog(const char *format);
+// for long checks that do not look at the calls
+void GLRecorderForget();

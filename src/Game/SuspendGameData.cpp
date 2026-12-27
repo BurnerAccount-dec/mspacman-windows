@@ -166,7 +166,7 @@ void CGhostAI::SuspendGameGhostAI(GhostAISuspendGameData *data)
     data->m_eHome = m_eHome;
     data->m_bPanic = m_bPanic;
     data->m_bTurnRound = m_bTurnRound;
-    memcpy(data->m_WaysTaken, m_WaysTaken, sizeof(m_WaysTaken));
+    memcpy(data->m_WaysTaken, m_WaysTaken, sizeof(data->m_WaysTaken));
     StorePoint(data->m_nRest, m_Rest);
     data->m_nSum = GetSuspendDataSum(*data);
 }
@@ -188,7 +188,7 @@ bool CGhostAI::ResumeGameGhostAI(const GhostAISuspendGameData *data)
     m_eHome = data->m_eHome;
     m_bPanic = data->m_bPanic;
     m_bTurnRound = data->m_bTurnRound;
-    memcpy(m_WaysTaken, data->m_WaysTaken, sizeof(m_WaysTaken));
+    memcpy(m_WaysTaken, data->m_WaysTaken, sizeof(data->m_WaysTaken));
     m_Rest = GetPoint(data->m_nRest);
     return data->m_nSum == GetSuspendDataSum(*data);
 }
@@ -241,9 +241,9 @@ void CGameSettings::SuspendGameGameSettings(GameSettingsSuspendGameData *data)
     }
     data->m_nTasks = (unsigned char)tasks;
     data->m_uPaint = m_uPaint;
-    memcpy(data->m_PlayerPellets, m_PlayerPellets, sizeof(m_PlayerPellets));
+    memcpy(data->m_PlayerPellets, m_PlayerPellets, sizeof(data->m_PlayerPellets));
     memcpy(data->m_nChanges, m_nChanges, sizeof(m_nChanges));
-    memcpy(data->m_Vram, m_Vram, sizeof(m_Vram));
+    memcpy(data->m_Vram, m_Vram, sizeof(data->m_Vram));
     data->m_nChange = m_nChange;
     data->m_nChangeTime = m_nChangeTime;
     data->m_nGhostTime = m_nGhostTime;
@@ -302,9 +302,9 @@ bool CGameSettings::ResumeGameGameSettings(const GameSettingsSuspendGameData *da
     for (int i = 0; i < data->m_nTasks && i < GameSettingsSuspendGameData::MOST_TASKS; i++)
         m_Tasks.push_back({ data->m_Tasks[i].m_nTask, data->m_Tasks[i].m_nTime });
     m_uPaint = data->m_uPaint;
-    memcpy(m_PlayerPellets, data->m_PlayerPellets, sizeof(m_PlayerPellets));
+    memcpy(m_PlayerPellets, data->m_PlayerPellets, sizeof(data->m_PlayerPellets));
     memcpy(m_nChanges, data->m_nChanges, sizeof(m_nChanges));
-    memcpy(m_Vram, data->m_Vram, sizeof(m_Vram));
+    memcpy(m_Vram, data->m_Vram, sizeof(data->m_Vram));
     m_nChange = data->m_nChange;
     m_nChangeTime = data->m_nChangeTime;
     m_nGhostTime = data->m_nGhostTime;

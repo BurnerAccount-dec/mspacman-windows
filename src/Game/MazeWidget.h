@@ -24,8 +24,7 @@ public:
     void OnPaint(NamcoWorks::System::Rendering::Renderer *renderer, NamcoWorks::Grin::Appearance *appearance) override;
     bool PrepareWidgetForRenderToTexture(bool prepare) override;
     void Precache();
-    void DrawNestDoor(int x, int y, bool closed);
-
-private:
+    void DrawInEveryFrame();        // new: from now on; the maze can change then
     void ReplaceColors();
+    void DrawNestDoor(int x, int y, bool closed);
 };

@@ -33,6 +33,7 @@ std::string ModFolder::m_sFolder;
 std::string ModFolder::m_sStages;
 std::vector<std::string> ModFolder::m_Scripts;
 std::map<std::string, std::string> ModFolder::m_Mazes;
+std::map<int, std::string> ModFolder::m_Wishes;
 std::string ModFolder::m_sErrors;
 size_t ModFolder::m_nLogSize;
 
@@ -182,8 +183,9 @@ void ModFolder::ReadForNewGame()
         return;
     WriteTextFile(m_sFolder + "log.txt", "");
     m_nLogSize = 0;
+    Scripts::Clear();       // what they keep is written now
     Find();
-    Scripts::Clear();
+    m_Wishes.clear();
     if (!m_sStages.empty() && !ReadStages())
         m_sStages.clear();
     for (const auto &file : m_Mazes) {      // all of them now, so that a mistake is not only seen in the stage that has it
@@ -272,12 +274,49 @@ const std::string &ModFolder::GetStages()
 
 bool ModFolder::GetMazeName(int stage, std::string &name)
 {
-    if (!IsInUse() || !m_sStages.empty() || m_Mazes.empty())
+    if (!IsInUse())
+        return false;
+    auto wish = m_Wishes.find(stage);
+    if (wish != m_Wishes.end()) {
+        name = wish->second;
+        return true;
+    }
+    if (!m_sStages.empty() || m_Mazes.empty())
         return false;
     auto maze = m_Mazes.begin();
     std::advance(maze, stage % (int)m_Mazes.size());
     name = maze->first;
     return true;
+}
+
+void ModFolder::SetMazeName(int stage, const std::string &name)
+{
+    m_Wishes[stage] = name;
+}
+
+bool ModFolder::HasMaze(const std::string &name)
+{
+    return m_Mazes.count(name) != 0;
+}
+
+// only names without a folder, so that a script stays in its own
+static bool IsPlainName(const std::string &name)
+{
+    static const char allowed[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-. ";
+    return !name.empty() && name.size() <= 100 && name[0] != '.' && name.find_first_not_of(allowed) == std::string::npos;
+}
+
+bool ModFolder::ReadOwnFile(const std::string &folder, const std::string &name, std::string &data)
+{
+    return IsOpen() && IsPlainName(name) && ReadTextFile(m_sFolder + folder + SEPARATOR + name, data);
+}
+
+void ModFolder::WriteData(const std::string &script, const std::string &text)
+{
+    if (!IsOpen())
+        return;
+    MakeFolder(m_sFolder + "data");
+    WriteTextFile(m_sFolder + "data" + SEPARATOR + script + ".txt", text);
 }
 
 bool ModFolder::IsMaze(const char *name)

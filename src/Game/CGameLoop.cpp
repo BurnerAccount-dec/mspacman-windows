@@ -8,6 +8,7 @@
 #include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Game/Camera.h"
 #include "Mods/Effects.h"
 #include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
@@ -64,6 +65,8 @@ void CGameLoop::ExecuteTask(int task)
     switch (task) {
     case TASK_NEXT_STATE:
         m_pSettings->m_nState = m_pSettings->m_nState + 1;
+        if (m_pSettings->m_nState == STATE_PLAYING)     // only for the first life; the others come by STATE_START_PLAYING or STATE_NEXT_LIFE
+            Scripts::OnPlay();
         break;
     case TASK_HIDE_FRUIT_SCORE:
         m_pSettings->m_uPaint &= ~PAINT_FRUIT_SCORE;
@@ -153,6 +156,7 @@ void CGameLoop::FrameProc(int ticks)
     case STATE_NEXT_LIFE:
     case STATE_START_PLAYING:
         m_pSettings->m_nState = STATE_PLAYING;
+        Scripts::OnPlay();
         if (!CBridge::GetInstance()->m_bDemo)
             PacManTEWindow::SaveGameDate();
         break;
@@ -171,6 +175,7 @@ void CGameLoop::InitPlayerLevelData()
     m_Maze.m_bPowerPelletsShown = true;
     m_pSettings->m_uPaint |= PAINT_MAZE | PAINT_POWER_PELLETS | PAINT_PLAYER | PAINT_READY | PAINT_HIGH_SCORE | PAINT_SCORE | PAINT_ROUND | PAINT_LIVES;
     m_Maze.InitCharacterState();
+    Scripts::OnLife(m_pSettings->m_nLives);
     AddScheduledTask(TASK_NEXT_STATE, 3966);
     AddScheduledTask(TASK_HIDE_READY, 3966);
     AddScheduledTask(TASK_HIDE_PLAYER, 2000);
@@ -193,6 +198,7 @@ void CGameLoop::InitLevelAndDifficulty()
     m_Maze.DrawGameLevel();
     m_Maze.DrawPlayerPellets();
     m_Maze.InitCharacterState();
+    Scripts::OnLife(m_pSettings->m_nLives);
     m_pSettings->m_uPaint &= ~(PAINT_BLINK_MAZE | PAINT_MAZE_AFTER_BLINK);
     m_pSettings->m_uPaint |= PAINT_MAZE | PAINT_POWER_PELLETS | PAINT_PUCKMAN | PAINT_GHOSTS | PAINT_READY | PAINT_HIGH_SCORE |
                              PAINT_SCORE | PAINT_ROUND | PAINT_LIVES;
@@ -247,12 +253,13 @@ void CGameLoop::PostEyesSound()
 // 0x2ec9d0: the short sounds end, the others wait
 void CGameLoop::PauseGame()
 {
-    static const int ends[] = { SoundLoader::SOUND_START, SoundLoader::SOUND_DIE, SoundLoader::SOUND_EAT_CYCLE, SoundLoader::SOUND_EAT_GHOST,
+    static const int ends[] = { SoundLoader::SOUND_START, SoundLoader::SOUND_DIE, SoundLoader::SOUND_EAT_CYCLE, SoundLoader::SOUND_EAT_FAT, SoundLoader::SOUND_EAT_GHOST,
                                 SoundLoader::SOUND_FRUIT, SoundLoader::SOUND_EXTRA_LIFE, SoundLoader::SOUND_EAT_OPEN };
     ExecuteTask(TASK_HIDE_PLAYER);
     for (int sound : ends)
         SoundLoader::GetInstance()->StopSound(sound);
     SoundLoader::GetInstance()->PauseSounds();
+    Scripts::OnPause(true);
 }
 
 // 0x2ec344: goes on with the next life, or the game is over
@@ -293,7 +300,7 @@ void CGameLoop::RestoreCRAM()
 bool CGameLoop::IsLastStage()
 {
     int stages = CProgressData::GetInstance()->m_nStages;
-    return stages != -1 && m_pSettings->m_nLevel == stages - 1;
+    return stages != -1 && m_pSettings->m_nLevel == stages - 1 && Scripts::m_nNextStage == 0;
 }
 
 // 0x4319c0 (PrepareNextLevelDataBeforeCutscene): the next stage, which can be chosen on the start page from now on
@@ -306,10 +313,12 @@ void CGameLoop::PrepareNextLevelData()
         m_pSettings->m_nState = m_pSettings->m_nState + 1;
         m_pSettings->m_nLivesLeft = m_pSettings->m_nLives - 1;
         CBridge::GetInstance()->SetGoToMenu(CBridge::GO_TO_GAME_WON);
+        Scripts::OnGameWon(m_pSettings->m_nScore);
         return;
     }
     PacManTEWindow *window = PacManTEWindow::GetInstance();
-    m_pSettings->m_nLevel = m_pSettings->m_nLevel + 1;
+    m_pSettings->m_nLevel = Scripts::m_nNextStage != 0 ? Scripts::m_nNextStage - 1 : m_pSettings->m_nLevel + 1;     // new: a script can choose it
+    Scripts::m_nNextStage = 0;
     unsigned short level = PacManTEWindow::EncodeValue((unsigned short)m_pSettings->m_nLevel);
     window->SetCurrentLevel(level);
     if (window->m_SaveData.m_uLastGameType < 3 && PacManTEWindow::DecodeValue(window->GetMaxUnlockedLevel()) < m_pSettings->m_nLevel)
@@ -336,6 +345,12 @@ void CGameLoop::DrawText(const char *frame, int place)
     CMaze::Point middle = CMaze::WorldToScreenCoordinates(position.x, position.y);
     NamcoWorks::System::Importers::Momonga::MomongaSprite *sprite = CBridge::GetInstance()->m_pObjects;
     int index = sprite->GetFrameByName(frame);
+    CBridge *bridge = CBridge::GetInstance();
+    if (Camera::IsNeeded()) {       // new: in the view, wherever its place in a large maze is
+        int size = bridge->m_nTileSize;
+        middle.x = std::max(bridge->m_nMazeX + size * 7, std::min(bridge->m_nMazeX + size * (Camera::COLUMNS - 7), middle.x));
+        middle.y = std::max(bridge->m_nMazeY + size * 3, std::min(bridge->m_nMazeY + size * (Camera::ROWS - 3), middle.y));
+    }
     sprite->PaintFrame(index, middle.x, middle.y - sprite->GetFrameHeight(index) / 2, 0);
 }
 
@@ -433,6 +448,7 @@ void CGameLoop::Paint(Renderer *renderer)
 {
     CBridge *bridge = CBridge::GetInstance();
     bool wide = bridge->m_nHeight < bridge->m_nWidth;
+    bool walls = !Effects::IsHidden(Effects::WALLS);
     int mazeWidth = bridge->m_nTileSize * 28;
     int mazeHeight = bridge->m_nTileSize * 31;
     int mazeBottom = bridge->m_nMazeY + mazeHeight;
@@ -445,8 +461,11 @@ void CGameLoop::Paint(Renderer *renderer)
     else
         renderer->SetClip(0, 0, bridge->m_nWidth, bottom, false);
     unsigned int paint = m_pSettings->m_uPaint;
+    if (!walls)
+        DrawFillRect(renderer, bridge->m_nMazeX, bridge->m_nMazeY, mazeWidth, mazeHeight);
     if ((paint & PAINT_MAZE) != 0) {
-        m_Maze.DrawNestDoor(renderer, true, false);
+        if (walls)
+            m_Maze.DrawNestDoor(renderer, true, false);
         m_Maze.DrawPellets(renderer);
         m_Maze.DrawBonusFruits();
     } else if ((paint & PAINT_BLINK_MAZE) != 0) {
@@ -456,8 +475,9 @@ void CGameLoop::Paint(Renderer *renderer)
     }
     if ((paint & PAINT_POWER_PELLETS) != 0)
         m_Maze.DrawPowerPellets(renderer);
-    if (m_pSettings->m_bFruitShown)
+    if (m_pSettings->m_bFruitShown && !Effects::IsHidden(Effects::FRUIT))
         m_Fruit.Draw();
+    m_Fruit.DrawBurst(renderer);
     if ((paint & PAINT_FRUIT_SCORE) != 0)
         m_Fruit.DrawFruitScore();
     bool ghosts = (paint & (PAINT_GHOSTS | PAINT_PLAYER)) == PAINT_GHOSTS;
@@ -482,17 +502,20 @@ void CGameLoop::Paint(Renderer *renderer)
     }
     DrawFillRect(renderer, 0, 0, bridge->m_nWidth, bridge->m_nMazeY);
     DrawFillRect(renderer, 0, mazeBottom, bridge->m_nWidth, bottom - mazeBottom);
+    Scripts::OnDraw(false);
     Effects::Paint(renderer);
     renderer->PopClipState();
-    if ((paint & PAINT_LIVES) != 0)
+    bool scores = !Effects::IsHidden(Effects::SCORE);
+    if ((paint & PAINT_LIVES) != 0 && !Effects::IsHidden(Effects::LIVES))
         DrawLives();
-    if ((paint & PAINT_ROUND) != 0)
+    if ((paint & PAINT_ROUND) != 0 && !Effects::IsHidden(Effects::STAGES))
         DrawFruitsList();
-    if ((paint & PAINT_HIGH_SCORE) != 0)
+    if ((paint & PAINT_HIGH_SCORE) != 0 && scores)
         DrawHighScore();
-    if ((paint & PAINT_SCORE) != 0)
+    if ((paint & PAINT_SCORE) != 0 && scores)
         DrawCurrentScore();
     m_Layout.DrawController(renderer);
     m_Layout.DrawMenuButton();
     m_Layout.DrawStageNumber();
+    Scripts::OnDraw(true);
 }

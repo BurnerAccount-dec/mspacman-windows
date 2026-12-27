@@ -8,6 +8,7 @@
 #include "Game/Achievements.h"
 #include "Game/App.h"
 #include "Game/CFruitAI.h"
+#include "Game/Camera.h"
 #include "Game/GamePage.h"
 #include "Game/LeaderboardSpecific.h"
 #include "Game/Maze.h"
@@ -16,6 +17,7 @@
 #include "Game/ResourcesPool.h"
 #include "Game/TitlePage.h"
 #include "Mods/Effects.h"
+#include "Mods/GameLibrary.h"
 #include "Mods/MazeFile.h"
 #include "Mods/ModFolder.h"
 #include "Mods/Scripts.h"
@@ -26,6 +28,7 @@
 #include "Platform/AudioMixer.h"
 #include "Platform/GLES11.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <set>
 #ifdef _WIN32
@@ -146,7 +149,8 @@ static void MistakesAreFound(const std::string &maze)
     std::string error;
     bool good = MazeFile::Read(maze, read, error);
     bool refused = Refused(maze, "\"maze\": [", "\"maze\": ", "proper JSON; see around line");
-    refused = Refused(maze, "X............##............X", "X............##...........X", "row 2 has 27 characters") && refused;
+    refused = Refused(maze, "X............##............X", "X............##...........X", "row 2 has 27 characters, but the first one has 28") && refused;
+    refused = Refused(maze, "    \"XXXXXXXXXXXXXXXXXXXXXXXXXXXX\",", "", "from 31 to 93") && refused;
     refused = Refused(maze, "X............##............X", "X............#.............X", "at least two cells thick") && refused;
     refused = Refused(maze, "X............##............X", "X...........####...........X", "more than two cells wide") && refused;
     refused = Refused(maze, "X............##............X", "............##............XX", "row 2, column 1: the tunnel has no other end") && refused;
@@ -174,6 +178,7 @@ static void EndGame()
     GamePage::DoGameResultsImmediateTransition();
     for (int i = 0; i < 60; i++)
         Frame();
+    GLRecorderForget();
 }
 
 static void PlayUntilStart(CGameSettings &game)
@@ -226,7 +231,7 @@ end
     check(LogHas("player ") && LogHas("cells wall dot power false true fast") && LogHas("nest nest true ") && LogHas("fruit true false pear 1234") &&
               LogHas("blue frightened") && LogHas("monster blinky resting frightened"),
           "Scripts: the maze, the monsters and the fruit are asked for and changed");
-    check(LogHas("'game.get_cell' (the columns are from 1 to 28") && LogHas("invalid option 'sue'") && LogHas("from 0 to 99") && LogHas("no such sound") &&
+    check(LogHas("'game.get_cell' (the maze has no such column") && LogHas("invalid option 'sue'") && LogHas("from 0 to 99") && LogHas("no such sound") &&
               ModFolder::TakeErrors().empty(),
           "Scripts: wrong values are told to the script, which can catch that");
 
@@ -306,7 +311,7 @@ end
     const Effects::View &view = Effects::m_View;
     check(LogHas("moved true true false false") && LogHas("now 2 30 27 30"), "Effects: she and a monster are put into other cells, but not into walls or out of the nest");
     check(view.m_fAngle == 30.0f && view.m_fZoom == 4.0f && view.m_fWave == 0.0f && view.m_fTwist == 0.0f && view.m_nCopies == 3 &&
-              LogHas("from 0.25 to 3") && LogHas("invalid option 'up'") && LogHas("no such picture") && LogHas("at most 200"),
+              LogHas("from 0 to 5") && LogHas("invalid option 'up'") && LogHas("no such picture") && LogHas("at most 200"),
           "Effects: the view is kept within its limits, and wrong values are told");
     CBridge::GetInstance()->HandleNonTouch(CBridge::KEY_LEFT);
     bool reversed = CBridge::GetInstance()->m_uKeys == CBridge::KEY_RIGHT;
@@ -340,138 +345,612 @@ static void BadScriptsStop(CGameSettings &game)
         remove((std::string(FOLDER) + "/" + name).c_str());
 }
 
-static void ExamplesPlay(const std::string &examples, CGameSettings &game, CMaze &maze)
+static void CopyMod(const std::string &from, const std::vector<const char *> &names)
 {
-    for (const char *name : { "stages.json", "example.lua", "mazes/garden.json", "mazes/night.json" })
-        Write(name, ReadFile(examples + "/" + name));
+    for (const char *folder : { "mazes", "lib", "pictures", "sounds" })
+        mkdir((std::string(FOLDER) + "/" + folder).c_str(), 0755);
+    for (const char *name : names)
+        Write(name, ReadFile(from + "/" + name));
+}
+
+static void StagesWork(CGameSettings &game)
+{
+    Write("mazes/night.json", "{}");
+    Write("stages.json", "{ \"START_NUMBER_OF_LIVES\": 6, \"NUMBER_OF_STAGES\": 3, \"MAZE_PER_STAGE_LOOP_FROM_ID\": 0, \"MAZE_PER_STAGE\": [ "
+                         "{ \"NAME\": \"garden.json\" }, { \"NAME\": \"garden.json\" }, { \"NAME\": \"generic/mazes/mspacman_nbnr_03.xml\" } ] }");
     PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(200));     // there are not so many
     StartGame();
     PlayUntilStart(game);
-    std::string errors = ModFolder::TakeErrors();
-    printf("%s", errors.c_str());
-    check(errors.empty() && game.m_nLevel == 2 && game.m_nLives == 4 && CProgressData::GetInstance()->GetMazeName(2) == "generic/mazes/mspacman_nbnr_03.xml",
+    ModFolder::TakeErrors();        // of the empty maze
+    check(game.m_nLevel == 2 && game.m_nLives == 6 && CProgressData::GetInstance()->GetMazeName(2) == "generic/mazes/mspacman_nbnr_03.xml",
           "Stages: read from stages.json, with one of the game's own mazes, and no stage past the last");
-    EndGame();
-    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(0));
-    GamePage *page = StartGame();
-    alone = true;
-    for (int stage = 0; stage < 2; stage++) {
-        PlayUntilStart(game);
-        int dots = game.m_nPellets;
-        bool cleared = game.m_nLevel == stage && EatAll(game, maze);
-        printf("      stage %d: %d dots, %d points\n", stage + 1, dots, game.m_nScore);
-        check(cleared && 150 < dots, stage == 0 ? "Example: the first maze can be cleared" : "Example: and the second, with tunnels at its top and bottom");
-        for (int i = 0; i < 3000 && game.m_nLevel == stage; i++)
-            Play(16);
-    }
-    errors = ModFolder::TakeErrors();
-    printf("%s", errors.c_str());
-    check(page != nullptr && errors.empty(), "Example: the script ran without a mistake");
     EndGame();
 }
 
-// the example's script is run with a part before and after it that writes down which functions were used
-static void ExampleUsesAll(const std::string &examples, CGameSettings &game, CMaze &maze)
+// every function, with what it is to do
+static void LibraryWorks(CGameSettings &game)
 {
-    static const char *const events[] = { "on_stage", "on_stage_cleared", "on_dot", "on_monster", "on_monster_caught", "on_fruit", "on_fruit_eaten",
-                                          "on_fruit_left", "on_life_lost", "on_game_over", "on_tick" };
-    static const char *const functions[] = { "score", "add_score", "lives", "set_lives", "stage", "dots_left", "get_cell", "set_cell", "player",
-                                             "monster", "turn_monster", "release_monster", "frighten", "calm", "show_fruit", "fruit", "hide_fruit",
-                                             "play_sound", "set_view", "set_speed", "set_controls", "set_disguise", "show_text", "move_player",
-                                             "move_monster" };
+    Write("lib/helper.lua", "times = (times or 0) + 1 return { answer = 42 }");
+    Write("mazes/night.json", ReadFile("modtest_mods/mazes/garden.json"));
+    Write("test2.lua", "function on_message(from, ...) print('got', from, ...) game.send('back') end");
+    Write("test.lua", R"(
+local function same(name, value, wanted)
+    print(value == wanted and "fine" or "WRONG", name, value, wanted)
+end
+local helper = game.include("helper")
+game.include("helper")
+same("include", helper.answer + times, 43)
+same("kept", game.load("number"), KEPT and 1.5 or nil)
+local step = 0
+local drawn, seen
+function on_message(from, what) same("message", from .. what, "test2.luaback") end
+function on_monster_way(name, x, y, direction, tx, ty)
+    if name == "blinky" then seen = (seen or 0) + 1 return 1, 1 end
+end
+function on_direction(direction) if direction == "up" then return false end if direction == "down" then return "left" end end
+function on_key(key, pressed) same("on_key", key, "x") return pressed end
+function on_touch(x, y, kind) print("touch", math.floor(x + 0.5), math.floor(y + 0.5), kind) return true end
+function on_draw()
+    drawn = true
+    game.draw_text("HELLO", 5, 5, { color = "#ff0000", opacity = 0.5, small = true })
+    game.draw_box(5, 5, 2, 2, { color = "#00ff00" })
+    game.draw_picture("BLINKY_LEFT_1", 7, 7)
+    game.draw_picture("BLINKY_LEFT_1", 9, 7, { size = 0.5 })
+    same("no picture", (pcall(game.draw_picture, "nothing", 1, 1)), false)
+    same("no own picture", (pcall(game.draw_picture, "nothing.png", 1, 1)), false)
+end
+function on_draw_over() game.draw_picture("eye.png", 7, 7, { size = 2, angle = 30 }) end
+function on_life(lives) print("life", lives) end
+function on_play() played = true print("play") end
+function on_power() print("power on") end
+function on_power_end() print("power off") end
+function on_extra_life() print("extra life") end
+function on_tick(ms, real)
+    step = step + 1
+    if step == 1 then
+        same("on_play", played, true)       -- for the first life too
+        same("find_room", select("#", game.find_room(2, 1)), 4)
+        for _, name in ipairs(game.values("game")) do
+            local value = game.get(name)
+            local ok = pcall(game.set, name, value)
+            if not ok and name ~= "dots" and name ~= "dots_eaten" and name ~= "power" and name ~= "power_left" and not name:find("_run") then print("WRONG", name) end
+        end
+        for _, name in ipairs(game.values("player")) do pcall(game.set_player, name, game.get_player(name)) end
+        for _, name in ipairs(game.values("stage")) do game.set_stage(1, name, game.get_stage(1, name)) end
+        for _, name in ipairs(game.values("monster")) do game.set_monster("inky", name, game.get_monster("inky", name)) end
+        for speed = 0, 32 do game.set_player("speed", speed) if game.get_player("speed") ~= speed then print("WRONG speed", speed) end end
+        game.set_player("speed", 16)
+        same("set", pcall(game.set, "monsters", 5), false)
+        same("set only read", pcall(game.set, "dots", 5), false)
+        game.set("power_steps", 77) same("get", game.get("power_steps"), 77)
+        local columns, rows = game.size() same("size", columns * 100 + rows, 2831)
+        same("set_wall", game.set_wall(4, 4, false), true) same("road", game.get_cell(4, 4), "road")
+        same("set_wall back", game.set_wall(4, 4, true), true) same("wall", game.get_cell(4, 4), "wall")
+        same("no wall at the edge", game.set_wall(1, 1, false), false)
+        same("no wall at the nest", game.set_wall(12, 12, true), false)
+        local dots = game.dots_left()
+        same("wall on a dot", game.set_wall(3, 6, true), true) same("one dot less", game.dots_left(), dots - 1)
+        same("and no wall", game.set_wall(3, 6, false), true) same("no dot", game.get_cell(3, 6), "road")
+        local p = game.player() same("no wall on her", game.set_wall(p.x, p.y, true), false)
+        game.set_colors({ wall = "#102030", dot = "#405060" }) same("colors", (pcall(game.set_colors, { hat = "#102030" })), false)
+        local way, length = game.find_way(2, 2, 5, 2) same("find_way", way .. length, "right3")
+        same("no way", game.find_way(2, 2, 1, 1), nil)
+        same("tunnel", select(2, game.find_way(1, 15, 28, 15)) < 10, true)
+        game.set_road(2, 2, "slow") game.set_road(2, 2, "usual") game.set_no_entry(2, 2, "left", true) game.set_no_entry(2, 2, "left", false)
+        game.set_rest("pinky", 2, 2)
+        game.look_at(1, 1) game.look_at() same("camera", game.camera(), 1.0)
+        game.set_visible("walls", false) game.set_visible("score", false) game.set_visible("walls", true)
+        same("sounds", (pcall(game.play_sound, "nothing")), false) same("own sound", (pcall(game.play_sound, "nothing.wav")), false)
+        game.set_sound("wobble.wav", 0.5, true) game.play_sound("wobble.wav") game.stop_sound("wobble.wav") same("silent", game.is_playing("siren5"), false)
+        same("pictures", #game.pictures() > 50, true)
+        same("draw outside", (pcall(game.draw_box, 1, 1, 1, 1)), false)
+        game.save("number", 1.5) game.save("text", "a\tb\nc\\") game.save("yes", true) game.save("gone", 1) game.save("gone", nil)
+        same("load", game.load("text"), "a\tb\nc\\") same("load yes", game.load("yes"), true) same("load gone", game.load("gone"), nil)
+        same("save", (pcall(game.save, "table", {})), false)
+        same("key", game.key_down("space"), false) same("no key", (pcall(game.key_down, "hat")), false)
+        game.send("hello", 1, true, nil, "x")
+        same("frightened", game.get_monster("blinky", "frightened"), false)
+        game.set_stage_maze(2, "night.json") same("no maze", (pcall(game.set_stage_maze, 2, "hat.json")), false)
+        game.set_stage_fruit(1, "pear", 4321)
+        game.press("right")
+        game.frighten(0.5)
+        local before = game.score()
+        game.set("extra_life_score", 1) game.set("extra_lives", 0) game.add_score(5)
+        game.set("extra_life_score", 0)
+        game.set_player("speed", 0)
+    elseif step == 60 then
+        game.set_player("speed", 16)
+        same("on_monster_way", (seen or 0) > 0, true)
+        same("catch", game.catch_monster("blinky"), true)
+    elseif step == 200 then
+        same("eyes", game.monster("blinky").state == "eyes" or game.monster("blinky").state == "nest", true)
+        same("fruit", game.show_fruit(), true) same("stage fruit", game.fruit().name .. game.fruit().points, "pear4321")
+        game.set_speed(0)
+    elseif step == 210 then
+        same("still", ms + real, 16)
+        game.set_speed(1)
+        same("lose_life", game.lose_life(), true)
+        same("not twice", game.lose_life(), false)
+    elseif game.lives() == LIVES - 1 and not finished then
+        finished = true
+        same("drawn", drawn, true)
+        same("finish", game.finish_stage(2), true)
+    end
+end
+)");
+    std::string text = ReadFile(std::string(FOLDER) + "/test.lua");
+    for (int round = 0; round < 2; round++) {       // the second time what was kept is there
+        Write("test.lua", std::string("KEPT = ") + (round == 0 ? "false" : "true") + " LIVES = 7\n" + text);
+        PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(0));
+        StartGame();
+        alone = false;
+        PlayUntilStart(game);
+        for (int i = 0; i < 60; i++) {
+            Play(16);
+            if (i % 20 == 0)
+                Frame();
+        }
+        CBridge *bridge = CBridge::GetInstance();
+        bridge->m_uKeys = 0;
+        bridge->HandleNonTouch(CBridge::KEY_UP);
+        bool ignored = bridge->m_uKeys == 0;
+        bridge->HandleNonTouch(CBridge::KEY_DOWN);
+        bool taken = Scripts::OnKey('X', true) && Scripts::IsKeyDown('X') && !Scripts::OnKey('X', false) && !Scripts::IsKeyDown('X');
+        bool touched = Scripts::OnTouch((float)(bridge->m_nMazeX + bridge->m_nTileSize * 5 / 2), (float)(bridge->m_nMazeY + bridge->m_nTileSize / 2), "down");
+        check(ignored && bridge->m_uKeys == CBridge::KEY_LEFT && taken && touched && LogHas("touch 3 1 down"), "Library: keys and touches go to the scripts first");
+        for (int i = 0; i < 1500 && game.m_nLevel == 0; i++)
+            Play(16);
+        PlayUntilStart(game);
+    }
+    std::string log = ReadFile(std::string(FOLDER) + "/log.txt");
+    for (size_t at = log.find("WRONG"); at != std::string::npos; at = log.find("WRONG", at + 1))
+        printf("      %s\n", log.substr(at, log.find('\n', at) - at).c_str());
+    std::string errors = ModFolder::TakeErrors();
+    printf("%s", errors.c_str());
+    check(errors.empty() && log.find("WRONG") == std::string::npos && game.m_nLevel == 1 && LogHas("fine finish"), "Library: every function does what it is to do");
+    check(LogHas("got test.lua hello 1") && LogHas("fine message") && LogHas("fine kept 1.5"), "Library: scripts send each other messages, and keep values for the next game");
+    check(LogHas("life 6") && LogHas("play") && LogHas("power on") && LogHas("power off") && LogHas("extra life"), "Library: the other events are told");
+    EndGame();
+    for (const char *name : { "test.lua", "test2.lua", "lib/helper.lua", "data/test.lua.txt" })
+        remove((std::string(FOLDER) + "/" + name).c_str());
+}
+
+// she is always in the view, which never jumps and never shows what is outside of the maze
+static bool ViewFollows(CGameSettings &game, float &lastColumn, float &lastRow, int &wrapped)
+{
+    const CStageData *stage = CStageData::GetInstance();
+    float column = Camera::GetColumn();
+    float row = Camera::GetRow();
+    float x = (float)(stage->m_nColumns + 2) - (float)game.m_Puckman.m_nX / 8.0f - column;
+    float y = (float)game.m_Puckman.m_nY / 8.0f - 2.0f - row;
+    bool inView = -2.0f <= x && x <= (float)Camera::COLUMNS + 2.0f && -2.0f <= y && y <= (float)Camera::ROWS + 2.0f;
+    wrapped = inView ? 0 : wrapped + 1;     // after a tunnel she can be ahead for a moment
+    bool smooth = std::fabs(column - lastColumn) < (wrapped == 0 ? 2.0f : 12.0f) && std::fabs(row - lastRow) < (wrapped == 0 ? 2.0f : 12.0f);
+    bool inside = 0.0f <= column && column <= (float)(stage->m_nColumns - Camera::COLUMNS) && 0.0f <= row && row <= (float)(stage->m_nRows - Camera::ROWS);
+    lastColumn = column;
+    lastRow = row;
+    return inside && smooth && wrapped < 60;
+}
+
+// the mod for playing: its stages are played to the end
+static void ExamplePlays(const std::string &examples, CGameSettings &game, CMaze &maze)
+{
+    CopyMod(examples, { "stages.json", "example.lua", "mazes/garden.json", "mazes/night.json", "mazes/wide.json", "mazes/tall.json" });
+    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(0));
+    StartGame();
+    alone = true;
+    int stages = CProgressData::GetInstance()->m_nStages;
+    int cleared = 0;
+    bool follows = true;
+    float farthestColumn = 0.0f, farthestRow = 0.0f;
+    int stops = 0, jumps = 0;
+    bool pixels = true;
+    for (int stage = 0; stage < stages; stage++) {
+        PlayUntilStart(game);
+        Frame();
+        float column = Camera::GetColumn(), row = Camera::GetRow();
+        int wrapped = 0;
+        std::vector<float> way;
+        int sinceEdge = 100;
+        bool atEdge = false;
+        for (int frame = 0; frame < 60000 && game.m_nState == CGameLoop::STATE_PLAYING; frame++) {
+            Steer(game, maze);
+            Play(16);
+            if (game.m_nState == CGameLoop::STATE_PLAYING)
+                follows = ViewFollows(game, column, row, wrapped) && follows;
+            bool edge = (float)(CStageData::GetInstance()->m_nColumns - Camera::COLUMNS) == column && (float)(CStageData::GetInstance()->m_nRows - Camera::ROWS) == row;
+            pixels = pixels && column * 8.0f == std::floor(column * 8.0f) && row * 8.0f == std::floor(row * 8.0f);
+            // the way of the last frames, as in most of them it goes on by a pixel or by none
+            way.push_back(column + row);
+            if (way.size() > 9)
+                way.erase(way.begin());
+            if (edge && !atEdge && 0.3f < way.back() - way.front())
+                stops++;        // at once
+            sinceEdge = edge ? 0 : sinceEdge + 1;
+            if (sinceEdge == 8 && 0.5f < way.front() - way.back())
+                jumps++;        // away from it at once
+            atEdge = edge;
+            farthestColumn = std::max(farthestColumn, column);
+            farthestRow = std::max(farthestRow, row);
+            if (frame % 200 == 0)
+                Frame();
+        }
+        bool all = game.m_nLevel == stage && game.m_nPelletsEaten == game.m_nPellets;
+        cleared += all ? 1 : 0;
+        const CStageData *data = CStageData::GetInstance();
+        printf("      stage %d: %dx%d cells, %d dots, %d points\n", stage + 1, data->m_nColumns, data->m_nRows, game.m_nPellets, game.m_nScore);
+        for (int i = 0; i < 3000 && (game.m_nLevel == stage || game.m_nState != CGameLoop::STATE_PLAYING) && stage + 1 < stages; i++) {
+            Play(16);
+            Frame();        // what is drawn with the next maze, before it begins
+        }
+    }
+    std::string errors = ModFolder::TakeErrors();
+    printf("%s", errors.c_str());
+    printf("      seen as far as column %.2f and row %.2f, %s\n", farthestColumn, farthestRow, follows ? "always with her" : "not always with her");
+    check(stages == 4 && cleared == stages && errors.empty(), "Example: all of its stages can be cleared");
+    check(follows && farthestColumn == (float)(56 - 28) && farthestRow == (float)(62 - 31) && 0 < stops && jumps == 0 && pixels, "Scrolling: pixel by pixel the view follows her from one edge of a large maze to the other, stops there at once, and leaves it slowly");
+    EndGame();
+    CBridge::GetInstance()->SetGoToMenu(CBridge::GO_TO_NONE);
+}
+
+static int CountCells(const CGameSettings &game, unsigned char tile)
+{
+    return (int)std::count(game.m_Vram, game.m_Vram + CMaze::GetMapSize(), tile);
+}
+
+// a sound an octave lower takes twice as long, and its waves are twice as long
+static void PitchWorks(const std::string &file)
+{
+    std::string data = ReadFile(file);
+    int lengths[2] = {}, waves[2] = {};
+    for (int i = 0; i < 2; i++) {
+        AudioMixer mixer;
+        bool loaded = mixer.Load(0, (const unsigned char *)data.data(), data.size(), false, 1.0f);
+        mixer.SetPitch(0, i == 0 ? 1.0f : 0.5f);
+        mixer.Play(0);
+        short last = 0, sample = 0;
+        for (; loaded && mixer.IsPlaying(0) && lengths[i] < 2000000; lengths[i]++) {
+            mixer.Mix(&sample, 1);
+            waves[i] += last < 0 && 0 <= sample ? 1 : 0;
+            last = sample;
+        }
+    }
+    check(0 < lengths[0] && lengths[1] == lengths[0] * 2 && 10 < waves[0] && std::abs(waves[0] - waves[1]) <= 1, "Sounds: an octave lower they take twice as long");
+}
+
+// from above the nest, about the maze with the pellets growing, and into a power pellet
+static void BonusItemsWork(CGameSettings &game)
+{
+    remove((std::string(FOLDER) + "/example.lua").c_str());
+    Write("bonus.lua", "function on_fruit_burst(name, x, y) print('burst', name, game.get_cell(x, y)) end\n"
+                       "function on_dot(x, y, kind, points) if kind == 'fat' then print('fat', points, game.get('fat_delay')) end end\n");
+    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(1));
+    StartGame();
+    alone = false;
+    PlayUntilStart(game);
+    CMaze &maze = CBridge::GetInstance()->m_pGameLoop->m_Maze;
+    CFruitAI &fruit = *game.m_pFruit;
+    int powers = CountCells(game, CProgressData::TILE_POWER_PELLET);
+    int pellets = game.m_nPellets;
+    bool ways = 0 < powers;
+    int shortest = 1000000, longest = 0;
+    game.m_uFruitsShown = ~0u;
+    auto keepAway = [&]() {
+        CStageData::GetInstance()->m_nGhosts = 0;
+        game.m_Puckman.m_uSpeeds[0] = game.m_Puckman.m_uSpeeds[1] = 0;
+        game.m_Puckman.m_nTileX = -40;
+    };
+    for (int i = 0; i < powers; i++) {
+        keepAway();
+        ways = ways && fruit.Appear() && !fruit.Appear() && fruit.m_nY == maze.m_GhostStarts[CGhostAI::BLINKY].m_Place.y;
+        int time = 0;
+        for (; time < 300000 && game.m_bFruitShown; time += 16) {
+            keepAway();
+            Play(16);
+            if (time % 4000 == 0)
+                Frame();
+            ways = ways && !maze.IsThisTileAWall(fruit.m_Tile.x, fruit.m_Tile.y);
+        }
+        shortest = std::min(shortest, time);
+        longest = std::max(longest, time);
+        ways = ways && CountCells(game, CProgressData::TILE_POWER_PELLET) == powers - i - 1 && game.m_nPellets == pellets - i - 1;
+        for (int frame = 0; frame < 3; frame++)
+            Frame();
+    }
+    int fat = CountCells(game, CProgressData::TILE_FAT_PELLET);
+    printf("      %d bonus items were on their way for %d to %d seconds, and %d of %d dots grew\n", powers, shortest / 1000, longest / 1000, fat, pellets - powers);
+    check(ways && 100 < fat && LogHas("burst strawberry road"), "Bonus items: from above the nest, and each takes a power pellet with it");
+    // without a power pellet it goes home
+    fruit.Appear();
+    for (int time = 0; time < 300000 && game.m_bFruitShown; time += 16) {
+        keepAway();
+        Play(16);
+    }
+    bool left = !game.m_bFruitShown && game.m_nPellets == pellets - powers;
+    maze.SavePelletsConfiguration();
+    bool small = std::count(game.m_PlayerPellets, game.m_PlayerPellets + CMaze::GetMapSize(), (unsigned char)CProgressData::TILE_FAT_PELLET) == 0 &&
+                 std::count(game.m_PlayerPellets, game.m_PlayerPellets + CMaze::GetMapSize(), (unsigned char)CProgressData::TILE_PELLET) == game.m_nPellets;
+    check(left && small, "Bonus items: without a power pellet they go home, and the dots are small again in the next life");
+    EndGame();
+    // a whole stage with them
+    bool low = false, both = false;
+    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(1));
+    StartGame();
+    PlayUntilStart(game);
+    for (int frame = 0; frame < 60000 && game.m_nState == CGameLoop::STATE_PLAYING; frame++) {
+        CStageData::GetInstance()->m_nGhosts = 0;
+        Steer(game, maze);
+        Play(16);
+        SoundLoader *sounds = SoundLoader::GetInstance();
+        low = low || sounds->IsSoundPlaying(SoundLoader::SOUND_EAT_FAT);
+        both = both || (sounds->IsSoundPlaying(SoundLoader::SOUND_EAT_FAT) && sounds->IsSoundPlaying(SoundLoader::SOUND_EAT_CYCLE));
+        if (frame == 1500 && !game.m_bFruitShown)
+            fruit.Appear();
+        if (frame == 1800)
+            fruit.GoTo(CMaze::EditorTile2GameTile(1, 1));
+    }
+    std::string errors = ModFolder::TakeErrors();
+    printf("%s", errors.c_str());
+    check(game.m_nPelletsEaten == game.m_nPellets && LogHas("fat 20 6") && low && !both && errors.empty(), "Bonus items: a stage can be cleared with them, and the grown dots count double and sound lower");
+    EndGame();
+    CBridge::GetInstance()->SetGoToMenu(CBridge::GO_TO_NONE);
+    remove((std::string(FOLDER) + "/bonus.lua").c_str());
+    alone = true;
+}
+
+// She is at the left, and the monsters believe that she is far away at the right. For how much of the time each is out of the view,
+// in percent, and for how long at once, in seconds, once it was in it.
+static int StayAway(CGameSettings &game, bool blue, int &longest, int &arrival)
+{
+    CMaze &maze = CBridge::GetInstance()->m_pGameLoop->m_Maze;
+    int away = 0, times[CGhostAI::COUNT] = {}, frames = 6000;
+    bool arrived[CGhostAI::COUNT] = {};
+    longest = arrival = 0;
+    for (int i = 0; i < CGhostAI::COUNT; i++) {
+        CGhostAI &monster = game.m_pGhosts[i];
+        monster.m_eHome = CGhostAI::HOME_LEFT;
+        monster.m_eDead = CGhostAI::DEAD_NOT;
+        monster.m_bPanic = false;
+        monster.PlaceAt(CMaze::EditorTile2GameTile(54, i * 9 + 1));
+    }
+    game.m_nChange = 1;
+    game.m_nPowerSteps = 1000000;
+    if (blue)
+        maze.StartPower();
+    for (int i = 0; i < frames; i++) {
+        game.m_Puckman.m_uSpeeds[0] = game.m_Puckman.m_uSpeeds[1] = 0;
+        game.m_Puckman.m_nTileX = -40;
+        game.m_nChangeTime = game.m_nChanges[0] + 1;        // nobody rests
+        Play(16);
+        for (int m = 0; m < CGhostAI::COUNT; m++) {
+            CMaze::Point tile = game.m_pGhosts[m].m_Tile;
+            bool seen = Camera::IsCellSeen(CMaze::GetMapColumns() - 3 - tile.x, tile.y - 2, -1.0f);
+            if (seen && !arrived[m])
+                arrival = std::max(arrival, i * 16 / 1000);
+            arrived[m] = arrived[m] || seen;
+            times[m] = seen || !arrived[m] ? 0 : times[m] + 1;
+            longest = std::max(longest, times[m] * 16 / 1000);
+            away += seen ? 0 : 1;
+        }
+    }
+    return away * 100 / (frames * CGhostAI::COUNT);
+}
+
+static void MonstersComeBack(CGameSettings &game)
+{
+    remove((std::string(FOLDER) + "/example.lua").c_str());
+    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(1));
+    StartGame();
+    alone = false;
+    PlayUntilStart(game);
+    game.m_uFruitsShown = ~0u;
+    CMaze::Point corner = CMaze::EditorTile2GameTile(1, 1);
+    game.m_Puckman.PlaceAt(corner.x, corner.y);
+    int longest, arrival;
+    CGhostAI::m_bReturnToView = false;
+    int before = StayAway(game, false, longest, arrival);
+    printf("      without coming back they are out of the view for %d%% of the time\n", before);
+    CGhostAI::m_bReturnToView = true;
+    bool back = 50 < before;
+    for (int blue = 0; blue < 2; blue++) {
+        int away = StayAway(game, blue == 1, longest, arrival);
+        printf("      %s: in the view after %d seconds, then away for %d seconds at most, %d%% of the time in all\n", blue == 1 ? "blue" : "usual", arrival, longest, away);
+        back = back && arrival < 25 && longest <= 3 && away < 40;
+    }
+    check(back && Camera::GetColumn() == 0.0f && ModFolder::TakeErrors().empty(), "Scrolling: monsters outside of the view come back into it");
+    EndGame();
+    alone = true;
+}
+
+// the monsters in the largest maze: never in a wall, and caught ones find their way home
+static void LargestMazeWorks(const std::string &largest, CGameSettings &game)
+{
+    remove((std::string(FOLDER) + "/example.lua").c_str());
+    Write("mazes/giant.json", ReadFile(largest));
+    Write("stages.json", "{ \"MAZE_PER_STAGE\": [ { \"NAME\": \"giant.json\" } ] }");
+    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(0));
+    StartGame();
+    alone = false;
+    PlayUntilStart(game);
+    CMaze &maze = CBridge::GetInstance()->m_pGameLoop->m_Maze;
+    for (int i = 0; i < CGhostAI::COUNT; i++)
+        game.m_nLeaveAt[i] = 0;
+    CMaze::Point corner = CMaze::EditorTile2GameTile(1, 1);
+    game.m_Puckman.PlaceAt(corner.x, corner.y);
+    bool walls = false;
+    int home = 0;
+    for (int i = 0; i < 30000; i++) {
+        game.m_Puckman.m_uSpeeds[0] = game.m_Puckman.m_uSpeeds[1] = 0;
+        game.m_Puckman.m_nTileX = -40;      // looked for far away, so that nobody has her
+        game.m_Puckman.m_nX = game.m_Puckman.m_nY = -1000;
+        Play(16);
+        if (i == 6000) {
+            for (int m = 0; m < CGhostAI::COUNT; m++) {
+                CMaze::Point corner = CMaze::EditorTile2GameTile(m % 2 == 0 ? 1 : 82, m < 2 ? 1 : 91);
+                game.m_pGhosts[m].PlaceAt(corner);
+                game.m_pGhosts[m].m_bPanic = true;
+                game.m_pGhosts[m].m_eDead = CGhostAI::DEAD_TO_DOOR;
+            }
+        }
+        for (int m = 0; m < CGhostAI::COUNT; m++) {
+            const CGhostAI &monster = game.m_pGhosts[m];
+            if (monster.m_eHome == CGhostAI::HOME_LEFT && monster.m_eDead == CGhostAI::DEAD_NOT)
+                walls = walls || maze.IsThisTileAWall(monster.m_nX / 8, monster.m_nY / 8);
+            if (i > 6000 && (home >> m & 1) == 0 && monster.m_eDead == CGhostAI::DEAD_NOT) {
+                home |= 1 << m;
+                printf("      %s's eyes were home after %d seconds\n", GameLibrary::MONSTERS[m], (i - 6000) * 16 / 1000);
+            }
+        }
+    }
+    for (int i = 0; i < 10; i++)
+        Frame();
+    check(game.m_nPellets > 1500 && !walls && home == 15 && ModFolder::TakeErrors().empty(), "The largest maze: the monsters find their ways in it");
+    EndGame();
+    alone = true;
+}
+
+static void ToldInGuide(const std::string &guide, const std::string &name, std::string &missing)
+{
+    if (guide.find(name + "(") == std::string::npos)
+        missing += " " + name;
+}
+
+static std::string NotUsed(const std::string &log, const char *const *events, size_t count)
+{
+    std::string names;
+    for (size_t at = log.find("has <"); at != std::string::npos; at = log.find("has <", at + 1)) {
+        std::string name = log.substr(at + 5, log.find('>', at) - at - 5);
+        if (log.find("used <" + name + ">") == std::string::npos && (names + " ").find(" " + name + " ") == std::string::npos)
+            names += " " + name;
+    }
+    for (size_t i = 0; i < count; i++) {
+        if (log.find(std::string("used <") + events[i] + ">") == std::string::npos)
+            names += std::string(" ") + events[i];
+    }
+    return names;
+}
+
+// the mad mod is run with a part before and after it that writes down which functions were used
+static void MadnessUsesAll(const std::string &madness, const std::string &guide, CGameSettings &game)
+{
+    static const char *const events[] = { "on_stage", "on_stage_cleared", "on_life", "on_play", "on_dot", "on_power", "on_power_end", "on_monster", "on_monster_way",
+                                          "on_monster_caught", "on_fruit", "on_fruit_eaten", "on_fruit_burst", "on_fruit_left", "on_extra_life", "on_life_lost", "on_game_over",
+                                          "on_game_won", "on_pause", "on_resume", "on_tick", "on_draw", "on_draw_over", "on_direction", "on_key", "on_touch",
+                                          "on_message" };
     static const char before[] = R"(
-        local used, count, known = {}, 0, {}
+        local used, known = {}, {}
         local function watch(name, call)
             return function(...)
                 if not used[name] then used[name] = true print("used <" .. name .. ">") end
                 return call(...)
             end
         end
-        for name, call in pairs(game) do known[name] = call count = count + 1 end
+        for name, call in pairs(game) do known[name] = call print("has <" .. name .. ">") end
         for name, call in pairs(known) do game[name] = watch(name, call) end
-        print("there are " .. count .. " functions")
     )";
     std::string after = "\n";
     for (const char *name : events)
         after += std::string(name) + " = watch(\"" + name + "\", " + name + ")\n";
-    Write("example.lua", before + ReadFile(examples + "/example.lua") + after);
-    PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(0));
-    StartGame();
-    alone = true;
-    PlayUntilStart(game);
-    EatAll(game, maze);
-    for (int i = 0; i < 3000 && game.m_nLevel == 0; i++)
-        Play(16);
+    CopyMod(madness, { "stages.json", "witness.lua", "lib/words.lua", "pictures/eye.png", "sounds/wobble.wav", "mazes/garden.json", "mazes/night.json",
+                       "mazes/wide.json", "mazes/tall.json", "mazes/giant.json" });
+    Write("madness.lua", before + ReadFile(madness + "/madness.lua") + after);
+    remove((std::string(FOLDER) + "/data/madness.lua.txt").c_str());       // its best score, from another run
+    CBridge *bridge = CBridge::GetInstance();
+    std::string log, errors;
     alone = false;
-    CStageData::GetInstance()->m_nGhosts = 4;
-    PlayUntilStart(game);
-    // what would need luck: she catches three monsters after another, then eats a fruit
-    maze.StartPower();
-    game.m_nPowerLeft = 100000;
-    for (int i = 0; i < 3; i++) {
-        CGhostAI &monster = game.m_pGhosts[i];
-        monster.m_eHome = CGhostAI::HOME_LEFT;
-        monster.m_bPanic = true;
-        for (int j = 0; j < 200 && monster.m_eDead == CGhostAI::DEAD_NOT; j++) {
-            monster.m_Tile = { game.m_Puckman.m_nTileX, game.m_Puckman.m_nTileY };
+    std::string names;
+    // its last stage first, to win; then from the first one until it is over, until chance has brought everything
+    for (int round = 0; round < 3 || (round < 15 && !names.empty()); round++) {
+        PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(round % 3 == 0 ? 4 : 0));
+        StartGame();
+        PlayUntilStart(game);
+        int fruit = 0;
+        for (int i = 0; i < 12000 && game.m_nState != CGameLoop::STATE_ENDED + 1; i++) {
+            if (i % 50 == 0)
+                bridge->HandleNonTouch((unsigned int)CBridge::DIRECTION_KEYS[i / 50 % 4]);
+            if (i % 40 == 0) {
+                Frame();
+                Scripts::OnTouch(300.0f, 300.0f, "down");
+                Scripts::OnKey('A' + i / 40 % 8, true);
+            }
+            if (game.m_bFruitShown && game.m_nState == CGameLoop::STATE_PLAYING && i % 60 == 0) {      // she gets each of them once
+                static const int numbers[] = { 0, 1, 2, 3, 5, 6, 7 };
+                game.m_nFruit = numbers[fruit++ % 7];
+                game.m_pFruit->m_Tile = { game.m_Puckman.m_nTileX, game.m_Puckman.m_nTileY };
+            }
+            if (i % 60 == 30 && game.m_nState == CGameLoop::STATE_PLAYING && !game.m_Puckman.m_bDead) {       // and monsters
+                bridge->m_pGameLoop->m_Maze.StartPower();
+                for (int m = 0; m < CGhostAI::COUNT; m++) {
+                    CGhostAI &monster = game.m_pGhosts[m];
+                    if (m == i / 60 % 4 && monster.m_eHome == CGhostAI::HOME_LEFT && monster.m_eDead == CGhostAI::DEAD_NOT)
+                        monster.m_Tile = { game.m_Puckman.m_nTileX, game.m_Puckman.m_nTileY };
+                }
+            }
+            for (int m = 0; m < CGhostAI::COUNT && game.m_bFruitShown && i % 240 < 20; m++) {        // or a monster does
+                const CGhostAI &monster = game.m_pGhosts[m];
+                if (monster.m_eHome == CGhostAI::HOME_LEFT && monster.m_eDead == CGhostAI::DEAD_NOT && !monster.m_bPanic)
+                    game.m_pFruit->m_Tile = monster.m_Tile;
+            }
+            if (game.m_bFruitShown && i % 240 == 130) {     // or a power pellet
+                const unsigned char *power = std::find(game.m_Vram, game.m_Vram + CMaze::GetMapSize(), (unsigned char)CProgressData::TILE_POWER_PELLET);
+                if (power != game.m_Vram + CMaze::GetMapSize()) {
+                    CMaze::Point tile = CMaze::VRAM2TilePos((int)(power - game.m_Vram));
+                    game.m_pFruit->m_Tile = tile;
+                    game.m_pFruit->m_nX = tile.x * 8 + 2;
+                    game.m_pFruit->m_nY = tile.y * 8 + 2;
+                }
+            }
+            if (i == 3000) {
+                Scripts::OnKey('P', true);      // a pause, and on
+                bridge->SetGoToMenu(CBridge::GO_TO_NONE);
+                bridge->m_nResumeTime = 16;
+            }
+            if (i < 6000 && round % 3 < 2)
+                game.m_nLives = std::max(game.m_nLives, 3);
+            if (i == 5000 && round % 3 == 1)
+                Scripts::OnKey('N', true);
+            if (i == 9000)
+                Scripts::OnKey('K', true);
+            if (5000 <= i && i % 25 == 0 && round % 3 == 0)      // when she is not caught at that moment
+                Scripts::OnKey('N', true);
+            if (i == 11000) {
+                Scripts::OnKey(0x10, true);
+                Scripts::OnKey('Q', true);
+                Scripts::ForgetKeys();
+            }
             Play(16);
+            if (bridge->m_eGoToMenu == CBridge::GO_TO_GAME_WON)
+                break;
         }
+        bridge->SetGoToMenu(CBridge::GO_TO_NONE);
+        EndGame();
+        errors += ModFolder::TakeErrors();
+        log += ReadFile(std::string(FOLDER) + "/log.txt");
+        names = NotUsed(log, events, sizeof(events) / sizeof(events[0]));
     }
-    alone = true;
-    for (int i = 0; i < 2000 && !LogHas("used <on_fruit_eaten>"); i++) {
-        if (!game.m_bFruitShown)
-            game.m_pFruit->Appear();
-        CBridge::GetInstance()->m_uKeys = i % 40 < 20 ? CBridge::KEY_LEFT : CBridge::KEY_RIGHT;
-        game.m_pFruit->m_Tile = { game.m_Puckman.m_nTileX, game.m_Puckman.m_nTileY };
-        Play(16);
-    }
-    alone = false;
-    CStageData::GetInstance()->m_nGhosts = 4;
-    // and a monster comes across a fruit
-    for (int i = 0; i < 2000 && !LogHas("used <hide_fruit>") && game.m_nState == CGameLoop::STATE_PLAYING; i++) {
-        if (!game.m_bFruitShown)
-            game.m_pFruit->Appear();
-        CGhostAI &monster = game.m_pGhosts[CGhostAI::BLINKY];
-        if (monster.m_eDead == CGhostAI::DEAD_NOT && !monster.m_bPanic && monster.m_eHome == CGhostAI::HOME_LEFT)
-            game.m_pFruit->m_Tile = monster.m_Tile;
-        Play(16);
-    }
-    game.m_uFruitsShown = 0;
-    int games = 0;
-    int most = game.m_nPellets;
-    // steered to the next dot, whatever the monsters do, until all lives are lost, and once more if something is missing
-    auto missing = [&]() {
-        std::string names;
-        for (const char *name : events)
-            names += LogHas((std::string("used <") + name + ">").c_str()) ? "" : std::string(" ") + name;
-        for (const char *name : functions)
-            names += LogHas((std::string("used <") + name + ">").c_str()) ? "" : std::string(" ") + name;
-        return names;
-    };
-    for (; games < 40 && missing() != " on_game_over"; games++) {
-        for (int i = 0; i < 40 && game.m_nState != CGameLoop::STATE_ENDED + 1 && game.m_nLevel == 1; i++) {
-            EatAll(game, maze);
-            most = std::max<int>(most, game.m_nPellets);
-            for (int j = 0; j < 400 && game.m_nState != CGameLoop::STATE_PLAYING && game.m_nState != CGameLoop::STATE_ENDED + 1; j++)
-                Play(16);
-        }
-        game.m_nLives = 4;
-        if (game.m_nState == CGameLoop::STATE_ENDED + 1)
-            CBridge::GetInstance()->ContinueGame();
-        game.m_nLevel = 1;
-    }
-    EndGame();
-    std::string errors = ModFolder::TakeErrors();
-    std::string names = missing();
-    printf("      %d rounds, at most %d dots, not used:%s %s\n", games, most, names.empty() ? " none" : names.c_str(), errors.c_str());
-    check(names.empty() && errors.empty() && LogHas("there are 25 functions"), "Example: its script uses every function there is, played with the monsters");
+    std::string untold;
+    std::set<std::string> functions;
+    for (size_t at = log.find("has <"); at != std::string::npos; at = log.find("has <", at + 1))
+        functions.insert(log.substr(at + 5, log.find('>', at) - at - 5));
+    for (const std::string &name : functions)
+        ToldInGuide(guide, "game." + name, untold);
+    for (const char *name : events)
+        ToldInGuide(guide, name, untold);
+    printf("      %d functions, not used:%s\n%s\n", (int)functions.size(), names.empty() ? " none" : names.c_str(), errors.c_str());
+    check(names.empty() && functions.size() == 66 && errors.empty(), "Madness: it uses every function and every event there is");
+    printf("      not in the guide:%s\n", untold.empty() ? " nothing" : untold.c_str());
+    check(untold.empty(), "The guide tells of every function and every event");
+    for (const char *name : { "madness.lua", "witness.lua", "lib/words.lua", "pictures/eye.png", "sounds/wobble.wav", "mazes/wide.json", "mazes/tall.json",
+                              "mazes/giant.json", "data/madness.lua.txt" })
+        remove((std::string(FOLDER) + "/" + name).c_str());
     alone = true;
 }
 
 // monsters and she go through the tunnels at the top and the bottom
-static void TunnelsWork(CGameSettings &game)
+static void TunnelsWork(const std::string &examples, CGameSettings &game)
 {
-    remove((std::string(FOLDER) + "/example.lua").c_str());     // it would move them about
+    CopyMod(examples, { "mazes/garden.json", "mazes/night.json" });
+    Write("stages.json", "{ \"MAZE_PER_STAGE\": [ { \"NAME\": \"garden.json\" }, { \"NAME\": \"night.json\" } ] }");
     PacManTEWindow::GetInstance()->SetCurrentLevel(PacManTEWindow::EncodeValue(1));
     StartGame();
     alone = true;
@@ -607,9 +1086,18 @@ int main(int argc, char **argv)
     ScriptsWork(game, maze);
     EffectsWork(game);
     BadScriptsStop(game);
-    ExamplesPlay(examples, game, maze);
-    ExampleUsesAll(examples, game, maze);
-    TunnelsWork(game);
+    std::string madness = examples + "/../madness";
+    CopyMod(examples, { "mazes/garden.json" });
+    StagesWork(game);
+    CopyMod(madness, { "pictures/eye.png", "sounds/wobble.wav" });
+    LibraryWorks(game);
+    ExamplePlays(examples, game, maze);
+    PitchWorks(madness + "/sounds/wobble.wav");
+    BonusItemsWork(game);
+    MonstersComeBack(game);
+    LargestMazeWorks(examples + "/../../tools/largest.json", game);
+    MadnessUsesAll(madness, ReadFile(examples + "/../../docs/MODDING.md"), game);
+    TunnelsWork(examples, game);
     MazesWithoutStages(game);
 
     Root::Shutdown(true);
@@ -622,7 +1110,8 @@ int main(int argc, char **argv)
         remove((std::string(FOLDER) + "/" + name).c_str());
     for (const char *name : { "01", "01bug", "02a", "02b", "03", "04", "05", "06", "132-33", "134" })
         remove((std::string(FOLDER) + "/originals/mspacman_nbnr_" + name + ".json").c_str());
-    for (const char *name : { "/mazes", "/originals", "" })
+    remove((std::string(FOLDER) + "/data/madness.lua.txt").c_str());
+    for (const char *name : { "/mazes", "/originals", "/lib", "/pictures", "/sounds", "/data", "" })
         rmdir((std::string(FOLDER) + name).c_str());
     delete NamcoWorksApi::Streams::ApkManager::m_pInstance;
     printf("%s\n", failures == 0 ? "All checks passed." : "Some checks failed.");

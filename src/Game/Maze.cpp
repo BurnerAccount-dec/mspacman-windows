@@ -283,18 +283,21 @@ void Maze::Decorate()
 }
 
 // 0x40dd74: every tile but the door of the ghosts' nest, which opens. (The game can also draw a small plan of it, for the
-// lists of mazes.)
-void Maze::Render(Renderer *renderer)
+// lists of mazes. New: of a large maze only this part, in pixels.)
+void Maze::Render(Renderer *renderer, int left, int top, int width, int height)
 {
     MomongaSprite *sprite = m_Tileset.m_pSprite;
     int size = m_Tileset.m_nTileSize;
     for (size_t y = 0; y < m_Cells.size(); y++) {
         for (size_t x = 0; x < m_Cells[y].size(); x++) {
             const Tileset::Tile &tile = m_Tileset.m_Tiles[(size_t)m_Cells[y][x].m_nTile];
-            if (tile.m_sAnimation == "nest_door")
+            int placeX = (int)x * size - left;
+            int placeY = (int)y * size - top;
+            bool seen = width == 0 || (-size < placeX && placeX < width && -size < placeY && placeY < height);
+            if (!seen || tile.m_sAnimation == "nest_door")
                 continue;
             int frame = sprite->GetAnimFrameFromTick(tile.m_nAnimation, 0);
-            sprite->PaintAnimFrame(tile.m_nAnimation, frame, (int)x * size, (int)y * size, 0);
+            sprite->PaintAnimFrame(tile.m_nAnimation, frame, placeX, placeY, 0);
         }
     }
     renderer->Fence();

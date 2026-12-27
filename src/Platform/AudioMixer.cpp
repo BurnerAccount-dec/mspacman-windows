@@ -1,5 +1,6 @@
 #include "Platform/AudioMixer.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
@@ -57,7 +58,7 @@ void AudioMixer::LoadOgg(const unsigned char *data, size_t size, Voice &voice)
 
 bool AudioMixer::Load(int sound, const unsigned char *data, size_t size, bool loop, float volume)
 {
-    Voice voice = { std::vector<short>(), 0, loop, volume, false, 0 };
+    Voice voice = { std::vector<short>(), 0, loop, volume, false, 0.0, 1.0f };
     if (4 < size && memcmp(data, "RIFF", 4) == 0)
         LoadWave(data, size, voice);
     else if (4 < size && memcmp(data, "OggS", 4) == 0)
@@ -72,7 +73,7 @@ bool AudioMixer::Load(int sound, const unsigned char *data, size_t size, bool lo
 void AudioMixer::Play(int sound)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    m_Voices[sound].m_nNext = 0;
+    m_Voices[sound].m_fNext = 0.0;
     m_Voices[sound].m_bPlaying = !m_Voices[sound].m_Samples.empty();
 }
 
@@ -80,7 +81,7 @@ void AudioMixer::Stop(int sound)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_Voices[sound].m_bPlaying = false;
-    m_Voices[sound].m_nNext = 0;
+    m_Voices[sound].m_fNext = 0.0;
 }
 
 void AudioMixer::Pause(int sound)
@@ -101,17 +102,58 @@ bool AudioMixer::IsPlaying(int sound)
     return m_Voices[sound].m_bPlaying;
 }
 
+void AudioMixer::SetVolume(int sound, float volume)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Voices[sound].m_fVolume = volume;
+}
+
+void AudioMixer::SetLoop(int sound, bool loop)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Voices[sound].m_bLoop = loop;
+}
+
+void AudioMixer::Unload(int sound)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Voices[sound] = Voice();
+}
+
+void AudioMixer::SetPitch(int sound, float pitch)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Voices[sound].m_fPitch = pitch;
+}
+
+double AudioMixer::GetLength(const Voice &voice)
+{
+    return (double)(voice.m_Samples.size() * (size_t)voice.m_nRepeat);
+}
+
+// the next one; with another pitch that is between two of them
+float AudioMixer::GetSample(const Voice &voice)
+{
+    size_t index = (size_t)voice.m_fNext / (size_t)voice.m_nRepeat;
+    float sample = (float)voice.m_Samples[index];
+    if (voice.m_fPitch == 1.0f)
+        return sample;
+    size_t after = index + 1 < voice.m_Samples.size() ? index + 1 : voice.m_bLoop ? 0 : index;
+    float part = (float)(voice.m_fNext / (double)voice.m_nRepeat - (double)index);
+    return sample + ((float)voice.m_Samples[after] - sample) * part;
+}
+
 void AudioMixer::Mix(short *samples, int count)
 {
     std::vector<float> sum((size_t)count, 0.0f);
     std::lock_guard<std::mutex> lock(m_Mutex);
     for (Voice &voice : m_Voices) {
-        size_t length = voice.m_Samples.size() * (size_t)voice.m_nRepeat;
+        double length = GetLength(voice);
         for (size_t i = 0; i < sum.size() && voice.m_bPlaying; i++) {
-            sum[i] += (float)voice.m_Samples[voice.m_nNext / (size_t)voice.m_nRepeat] * voice.m_fVolume;
-            voice.m_nNext = voice.m_nNext + 1;
-            if (voice.m_nNext == length) {
-                voice.m_nNext = 0;
+            sum[i] += GetSample(voice) * voice.m_fVolume;
+            voice.m_fNext = voice.m_fNext + (double)voice.m_fPitch;
+            if (length <= voice.m_fNext) {
+                voice.m_fNext = std::fmod(voice.m_fNext, length);
                 voice.m_bPlaying = voice.m_bLoop;
             }
         }
@@ -126,11 +168,11 @@ void AudioMixer::Skip(int milliseconds)
     for (Voice &voice : m_Voices) {
         if (!voice.m_bPlaying)
             continue;
-        size_t length = voice.m_Samples.size() * (size_t)voice.m_nRepeat;
-        voice.m_nNext = voice.m_nNext + (size_t)milliseconds * SAMPLES_PER_SECOND / 1000;
-        if (length <= voice.m_nNext) {
+        double length = GetLength(voice);
+        voice.m_fNext = voice.m_fNext + (double)milliseconds * SAMPLES_PER_SECOND / 1000.0 * (double)voice.m_fPitch;
+        if (length <= voice.m_fNext) {
             voice.m_bPlaying = voice.m_bLoop;
-            voice.m_nNext = voice.m_bLoop ? voice.m_nNext % length : 0;
+            voice.m_fNext = voice.m_bLoop ? std::fmod(voice.m_fNext, length) : 0.0;
         }
     }
 }

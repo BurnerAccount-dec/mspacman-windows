@@ -43,7 +43,7 @@ static void Play(int milliseconds)
 // the first turn on the shortest way from a cell of the map to a pellet, by the tunnels too; -1 for no pellet left
 static int WayToPellet(CMaze &maze, int start)
 {
-    std::vector<int> way(CGameSettings::MAP_SIZE, -1);
+    std::vector<int> way((size_t)CMaze::GetMapSize(), -1);
     std::vector<int> next(1, start);
     for (size_t i = 0; i < next.size(); i++) {
         CMaze::Point tile = CMaze::VRAM2TilePos(next[i]);
@@ -61,15 +61,20 @@ static int WayToPellet(CMaze &maze, int start)
     return -1;
 }
 
+// on the shortest way to the nearest pellet
+static void Steer(CGameSettings &game, CMaze &maze)
+{
+    static const int keys[4] = {CBridge::KEY_RIGHT, CBridge::KEY_DOWN, CBridge::KEY_LEFT, CBridge::KEY_UP};
+    int way = WayToPellet(maze, game.m_Puckman.m_nIndex);
+    if (way != -1)
+        CBridge::GetInstance()->m_uKeys = (unsigned int)keys[way];      // whatever scripts make of the keys
+}
+
 // a stage is played by steering her to the nearest pellet, time and again. False when it takes over ten minutes.
 static bool EatAll(CGameSettings &game, CMaze &maze)
 {
-    static const int keys[4] = {CBridge::KEY_RIGHT, CBridge::KEY_DOWN, CBridge::KEY_LEFT, CBridge::KEY_UP};
-    CBridge *bridge = CBridge::GetInstance();
     for (int frame = 0; frame < 36000 && game.m_nState == CGameLoop::STATE_PLAYING; frame++) {
-        int way = WayToPellet(maze, game.m_Puckman.m_nIndex);
-        if (way != -1)
-            bridge->m_uKeys = (unsigned int)keys[way];      // whatever scripts make of the keys
+        Steer(game, maze);
         Play(16);
         if (maze.m_pSettings->m_Vram[game.m_Puckman.m_nIndex] == CProgressData::TILE_WALL)
             return false;

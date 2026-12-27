@@ -6,6 +6,7 @@
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
 #include "Mods/Effects.h"
+#include "Mods/ModFolder.h"
 #include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 
@@ -187,8 +188,8 @@ void CPuckmanAI::RunSingleMove()
     m_nEatDistance = m_nEatDistance + 1;
     if (m_bStopped)
         m_nEatTime = m_nEatTime < SHORT_EAT_TIME ? m_nEatTime : (int)SHORT_EAT_TIME;
-    m_nX = (m_nX + m_nStepX + CMaze::WIDTH) % CMaze::WIDTH;
-    m_nY = (m_nY + m_nStepY + CMaze::HEIGHT) % CMaze::HEIGHT;
+    m_nX = (m_nX + m_nStepX + CMaze::GetWidth()) % CMaze::GetWidth();
+    m_nY = (m_nY + m_nStepY + CMaze::GetHeight()) % CMaze::GetHeight();
     UpdateTile();
     if (tunnel != 0)
         return;
@@ -208,11 +209,11 @@ void CPuckmanAI::UpdateEatCycle()
     m_nEatTime = m_nEatTime - 1000 / 60;
     if (0 <= m_nEatTime) {
         if (EAT_DISTANCE <= m_nEatDistance)
-            sounds->StopSound(SoundLoader::SOUND_EAT_CYCLE);
+            sounds->StopEating();
         return;
     }
     m_nEatTime = EAT_TIME;
-    sounds->StopSound(SoundLoader::SOUND_EAT_CYCLE);
+    sounds->StopEating();
     bool eyes = sounds->IsSoundPlaying(SoundLoader::SOUND_EYES);
     bool power = sounds->IsSoundPlaying(SoundLoader::SOUND_POWER);
     if (eyes && power)
@@ -256,7 +257,7 @@ void CPuckmanAI::CheckForEatedItems()
     m_pMaze->UpdateScore(Scripts::OnDot(m_nIndex, eaten, pellet->m_nScore));
     m_pMaze->CheckGhostsExitHomeCounters();
     m_nDelay = pellet->m_nDelay;
-    sounds->PlayIfSilent(SoundLoader::SOUND_EAT_CYCLE);
+    sounds->Eat(eaten == CProgressData::TILE_FAT_PELLET && ModFolder::IsInUse());      // the game has one sound for all
     m_nEatTime = m_bStopped ? SHORT_EAT_TIME : EAT_TIME;
     m_nEatDistance = 0;
 }
@@ -268,7 +269,7 @@ void CPuckmanAI::Draw()
     CGameSettings *settings = m_pMaze->m_pSettings;
     if (settings->m_nKillPhase != 0 || m_eDeath == DEATH_OVER)
         return;
-    if (m_nX < 10 || 246 <= m_nX)
+    if (Effects::IsHidden(Effects::PLAYER) || m_nX < 10 || CMaze::GetWidth() - 10 <= m_nX)
         return;
     if (settings->m_nPelletsEaten == settings->m_nPellets)
         m_nFrame = 0;

@@ -3,6 +3,7 @@
 #include "Game/Achievements.h"
 #include "Game/CBridge.h"
 #include "Game/CFruitAI.h"
+#include "Game/Camera.h"
 #include "Game/CGhostAI.h"
 #include "Game/CProgressData.h"
 #include "Game/GamePage.h"
@@ -10,10 +11,12 @@
 #include "Game/PacManTEAPP.h"
 #include "Game/PacManTEWindow.h"
 #include "Game/SoundLoader.h"
+#include "Mods/Effects.h"
 #include "Mods/Scripts.h"
 #include "NamcoWorks/System/Importers/Momonga.h"
 #include "NamcoWorks/System/Rendering/Renderer.h"
 #include "NamcoWorksApi/Math/Utils.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
@@ -32,23 +35,51 @@ CMaze::CMaze(CGameSettings *settings) : m_pSettings(settings), m_nPellets(0), m_
 
 // ---------------------------------------------------------------- places
 
+// new: by the size of the maze that is played
+int CMaze::GetMapColumns()
+{
+    return CStageData::GetInstance()->m_nColumns + 4;
+}
+
+int CMaze::GetMapRows()
+{
+    return CStageData::GetInstance()->m_nRows + 4;
+}
+
+int CMaze::GetMapSize()
+{
+    return GetMapColumns() * GetMapRows();
+}
+
+int CMaze::GetWidth()
+{
+    return GetMapColumns() * 8;
+}
+
+int CMaze::GetHeight()
+{
+    return GetMapRows() * 8;
+}
+
 // 0x2c58d0: from a cell of the maze's file
 CMaze::Point CMaze::EditorTile2GameTile(int x, int y)
 {
-    return { 29 - x, y + 2 };
+    return { GetMapColumns() - 3 - x, y + 2 };
 }
 
 // 0x2c5e10
 CMaze::Point CMaze::VRAM2TilePos(int index)
 {
-    return { index / CGameSettings::MAP_ROWS, index % CGameSettings::MAP_ROWS };
+    int rows = GetMapRows();
+    return { index / rows, index % rows };
 }
 
 // 0x2c5948: a place past an edge comes in at the other
 int CMaze::TilePos2VRAM(int x, int y)
 {
-    return (y + CGameSettings::MAP_ROWS) % CGameSettings::MAP_ROWS +
-           (x + CGameSettings::MAP_COLUMNS) % CGameSettings::MAP_COLUMNS * CGameSettings::MAP_ROWS;
+    int columns = GetMapColumns();
+    int rows = GetMapRows();
+    return (y + rows) % rows + (x + columns) % columns * rows;
 }
 
 // 0x2c5e28: the middle of the cell
@@ -57,7 +88,10 @@ CMaze::Point CMaze::VRAM2ScreenCoordinates(int index)
     CBridge *bridge = CBridge::GetInstance();
     Point tile = VRAM2TilePos(index);
     int size = bridge->m_nTileSize;
-    return { bridge->m_nMazeX + (29 - tile.x) * size + (size + 1) / 2, bridge->m_nMazeY + (tile.y - 2) * size + (size + 1) / 2 };
+    int cameraX, cameraY;
+    Camera::GetOffset(cameraX, cameraY);
+    return { bridge->m_nMazeX + (GetMapColumns() - 3 - tile.x) * size + (size + 1) / 2 - cameraX,
+             bridge->m_nMazeY + (tile.y - 2) * size + (size + 1) / 2 - cameraY };
 }
 
 // 0x2c58e8: the cell a character's place is in
@@ -78,13 +112,15 @@ CMaze::Point CMaze::WorldToScreenCoordinates(int x, int y)
 {
     CBridge *bridge = CBridge::GetInstance();
     int size = bridge->m_nTileSize;
-    return { bridge->m_nMazeX + (240 - x) * size / 8, bridge->m_nMazeY - size + (y - 8) * size / 8 };
+    int cameraX, cameraY;
+    Camera::GetOffset(cameraX, cameraY);
+    return { bridge->m_nMazeX + (GetWidth() - 16 - x) * size / 8 - cameraX, bridge->m_nMazeY - size + (y - 8) * size / 8 - cameraY };
 }
 
 // 0x2c5efc: whether a cell is outside of the maze, in a tunnel
 int CMaze::CheckWrapAround(int x, int y)
 {
-    return (x < 2 || 29 < x ? WRAP_X : 0) | (y < 2 || 32 < y ? WRAP_Y : 0);
+    return (x < 2 || GetMapColumns() - 3 < x ? WRAP_X : 0) | (y < 2 || GetMapRows() - 3 < y ? WRAP_Y : 0);
 }
 
 // 0x4af4d0: a step to that side
@@ -114,7 +150,7 @@ bool CMaze::IsPlaceOf(const std::vector<CStageData::Place> &places, Point tile)
 // no function of its own in the game: the next cell of the map
 int CMaze::GetNeighbor(int index, int direction)
 {
-    static const int offsets[4] = {-CGameSettings::MAP_ROWS, 1, CGameSettings::MAP_ROWS, -1};
+    const int offsets[4] = {-GetMapRows(), 1, GetMapRows(), -1};
     return index + offsets[direction];
 }
 
@@ -203,7 +239,7 @@ void CMaze::ClearVRAM()
 // 0x2c6350: the walls
 void CMaze::DrawGameLevel()
 {
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
+    for (int i = 0; i < GetMapSize(); i++) {
         if (m_Map[i] == CProgressData::TILE_WALL)
             m_pSettings->m_Vram[i] = CProgressData::TILE_WALL;
     }
@@ -215,7 +251,7 @@ void CMaze::InitPellets()
     m_pSettings->m_nPellets = m_nPellets;
     m_nSiren = 0;
     m_nSirenStep = m_nNextSiren = m_nPellets / 5;
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
+    for (int i = 0; i < GetMapSize(); i++) {
         bool pellet = CProgressData::IsPellet(m_Map[i]);
         m_pSettings->m_PlayerPellets[i] = pellet ? m_Map[i] : (unsigned char)CProgressData::TILE_ROAD;
         if (pellet)
@@ -226,7 +262,7 @@ void CMaze::InitPellets()
 // 0x2c66b8, with ClearLevelPellets: only the pellets that are left
 void CMaze::DrawPlayerPellets()
 {
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
+    for (int i = 0; i < GetMapSize(); i++) {
         if (m_Map[i] != CProgressData::TILE_WALL)
             m_pSettings->m_Vram[i] = m_pSettings->m_PlayerPellets[i];
     }
@@ -235,13 +271,26 @@ void CMaze::DrawPlayerPellets()
 // 0x2c5718: which pellets are left, for the next life
 void CMaze::SavePelletsConfiguration()
 {
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
-        if (m_Map[i] != CProgressData::TILE_WALL)      // scripts can put pellets on any road
-            m_pSettings->m_PlayerPellets[i] = m_pSettings->m_Vram[i];
+    for (int i = 0; i < GetMapSize(); i++) {
+        unsigned char &pellet = m_pSettings->m_PlayerPellets[i];
+        bool grown = pellet == CProgressData::TILE_PELLET && m_pSettings->m_Vram[i] == CProgressData::TILE_FAT_PELLET;
+        if (m_Map[i] != CProgressData::TILE_WALL && !grown)      // scripts can put pellets on any road; what a bonus item did is undone
+            pellet = m_pSettings->m_Vram[i];
     }
 }
 
 // ---------------------------------------------------------------- the monsters' ways
+
+// part of 0x2c59ac: whether a cell is not to be entered in this direction
+bool CMaze::IsNoTurn(Point tile, int direction)
+{
+    for (const CStageData::NoTurn &noTurn : CStageData::GetInstance()->m_NoTurns) {
+        Point place = EditorTile2GameTile(noTurn.x, noTurn.y);
+        if (place.x == tile.x && place.y == tile.y && noTurn.m_nDirection == direction)
+            return true;
+    }
+    return false;
+}
 
 // 0x2c59ac: the direction that leads nearest to the target from the next cell on, as the crow flies; never back, unless
 // there is no other. Some cells are not to be entered from one side, except by the eyes. Those avoid what they took before.
@@ -256,13 +305,7 @@ int CMaze::CalcPath(Point from, int direction, Point to, bool checkNoTurns, unsi
         Point next = { from.x + step.x, from.y + step.y };
         if (way == (direction ^ 2) || IsThisTileAWall(next.x, next.y))
             continue;
-        bool allowed = true;
-        for (const CStageData::NoTurn &noTurn : CStageData::GetInstance()->m_NoTurns) {
-            Point tile = EditorTile2GameTile(noTurn.x, noTurn.y);
-            if (checkNoTurns && tile.x == next.x && tile.y == next.y && noTurn.m_nDirection == way)
-                allowed = false;
-        }
-        if (!allowed)
+        if (checkNoTurns && IsNoTurn(next, way))
             continue;
         int distance = Distance2(next, to) + (waysTaken != nullptr && (waysTaken[index] >> way & 1) != 0 ? (int)TAKEN : 0);
         if (distance < bestDistance) {
@@ -286,6 +329,60 @@ int CMaze::CalcRandomPath(Point from, int direction)
         way = (way + 1) % 4;
     }
     return direction ^ 2;
+}
+
+// new: The first direction of the shortest way from a cell outside of the view into it, back too. -1 when the cell is seen, in
+// a tunnel, where one goes on, and in a maze that does not scroll.
+int CMaze::FindWayIntoView(Point from, bool checkNoTurns)
+{
+    auto isSeen = [](Point tile, float inside) { return Camera::IsCellSeen(GetMapColumns() - 3 - tile.x, tile.y - 2, inside); };
+    if (!Camera::IsNeeded() || CheckWrapAround(from.x, from.y) != 0 || isSeen(from, -0.5f))
+        return -1;
+    std::vector<int> first((size_t)GetMapSize(), -1);
+    std::vector<int> next(1, TilePos2VRAM(from.x, from.y));
+    for (size_t i = 0; i < next.size(); i++) {
+        Point tile = VRAM2TilePos(next[i]);
+        for (int way = 0; way < 4; way++) {
+            int index = TilePos2VRAM(tile.x + GetStep(way).x, tile.y + GetStep(way).y);
+            Point there = VRAM2TilePos(index);
+            if (index == next[0] || first[(size_t)index] != -1 || m_pSettings->m_Vram[index] == CProgressData::TILE_WALL ||
+                (checkNoTurns && IsNoTurn(there, way)))
+                continue;
+            first[(size_t)index] = i == 0 ? way : first[(size_t)next[i]];
+            if (isSeen(there, 1.0f))
+                return first[(size_t)index];
+            next.push_back(index);
+        }
+    }
+    return -1;
+}
+
+// new: The first direction of the shortest way between two cells of the map, by the tunnels too, and its length: -1 for no way. It
+// does not begin with the direction notFirst, and can keep away from the power pellets before its end.
+int CMaze::FindWay(int from, int to, int &length, int notFirst, bool pastPower)
+{
+    std::vector<int> distance((size_t)GetMapSize(), -1);
+    std::vector<int> next(1, to);       // from the end to the start
+    distance[(size_t)to] = 0;
+    length = from == to ? 0 : -1;
+    for (size_t i = 0; i < next.size() && from != to; i++) {
+        Point tile = VRAM2TilePos(next[i]);
+        for (int direction = 0; direction < 4; direction++) {
+            Point step = GetStep(direction);
+            int index = TilePos2VRAM(tile.x - step.x, tile.y - step.y);
+            unsigned char cell = m_pSettings->m_Vram[index];
+            if (index == from && direction != notFirst) {
+                length = distance[(size_t)next[i]] + 1;
+                return direction;
+            }
+            if (index == from || distance[(size_t)index] != -1 || cell == CProgressData::TILE_WALL ||
+                (!pastPower && cell == CProgressData::TILE_POWER_PELLET))
+                continue;
+            distance[(size_t)index] = distance[(size_t)next[i]] + 1;
+            next.push_back(index);
+        }
+    }
+    return -1;
 }
 
 // ---------------------------------------------------------------- the game
@@ -377,6 +474,7 @@ void CMaze::InitCharacterState()
         m_pSettings->m_pGhosts[i].InitState();
     m_pSettings->m_pFruit->InitState();
     m_pSettings->m_pGhosts[CGhostAI::BLINKY].m_eHome = CGhostAI::HOME_LEFT;
+    Camera::GoToPlayer(*m_pSettings);
 }
 
 // 0x2c55a8: the power pellets blink
@@ -431,6 +529,7 @@ void CMaze::Run(int ticks)
     } else if (m_pSettings->m_Puckman.m_eDeath != CPuckmanAI::DEATH_WAITS) {
         m_pSettings->m_uPaint &= ~CGameLoop::PAINT_GHOSTS;
     }
+    Camera::Update(*m_pSettings, ticks);
     UpdatePowerPelletState(ticks);
     UpdateSiren();
     m_pSettings->m_pFruit->CheckDisplayFruit();
@@ -483,7 +582,7 @@ void CMaze::RunSingleStep()
         } else if (m_pSettings->m_nKillPhase == 0) {    // 0x2cada4 (GhostInitKillSubstate)
             CBridge::GetInstance()->m_pGameLoop->AddScheduledTask(CGameLoop::TASK_NEXT_KILL_PHASE, 1000);
             m_pSettings->m_nKillPhase = 1;
-            sounds->StopSound(SoundLoader::SOUND_EAT_CYCLE);
+            sounds->StopEating();
             sounds->PlaySound(SoundLoader::SOUND_EAT_GHOST);
         } else if (m_pSettings->m_nKillPhase == 2) {    // 0x2cb860 (GhostEndKillSubstate)
             m_pSettings->m_nCaught = m_pSettings->m_nKiller;
@@ -528,17 +627,23 @@ void CMaze::CheckGhostHits()
         m_pSettings->m_nKiller = i + 1;
         puckman.m_bDead = !ghost.m_bPanic;
         if (ghost.m_bPanic) {
-            const std::vector<int> &scores = CProgressData::GetInstance()->m_GhostScores;
-            UpdateScore(Scripts::OnMonsterCaught(i, scores[(size_t)m_pSettings->m_nGhostsEaten]));
-            m_pSettings->m_nGhostsEaten = m_pSettings->m_nGhostsEaten + 1;
-            if (1 < m_pSettings->m_nGhostsEaten)
-                m_pSettings->m_nGhostRun = m_pSettings->m_nGhostRun + 1;
-            Achievements::m_pKernelModuleInst->OnEatGhost(m_pSettings->m_nGhostsEaten);
+            CatchGhost(i);
         } else {
             SoundLoader::GetInstance()->StopAllSounds();
         }
         break;
     }
+}
+
+// part of CheckGhostHits in the game
+void CMaze::CatchGhost(int number)
+{
+    const std::vector<int> &scores = CProgressData::GetInstance()->m_GhostScores;
+    UpdateScore(Scripts::OnMonsterCaught(number, scores[(size_t)std::min(m_pSettings->m_nGhostsEaten, 3)]));
+    m_pSettings->m_nGhostsEaten = m_pSettings->m_nGhostsEaten + 1;
+    if (1 < m_pSettings->m_nGhostsEaten)
+        m_pSettings->m_nGhostRun = m_pSettings->m_nGhostRun + 1;
+    Achievements::m_pKernelModuleInst->OnEatGhost(m_pSettings->m_nGhostsEaten);
 }
 
 // part of 0x32c0a0 (CheckForEatedItems): a power pellet. The monsters turn round, even in the late stages where it does
@@ -635,6 +740,7 @@ void CMaze::UpdateScore(int points)
         m_pSettings->m_nExtraLives = m_pSettings->m_nExtraLives + 1;
         m_pSettings->m_nLives = m_pSettings->m_nLives + 1;
         SoundLoader::GetInstance()->PlaySound(SoundLoader::SOUND_EXTRA_LIFE);
+        Scripts::OnExtraLife(m_pSettings->m_nLives);
     }
 }
 
@@ -673,13 +779,16 @@ void CMaze::UpdateSiren()
 // no function of its own in the game
 void CMaze::DrawPelletsOfKind(Renderer *renderer, unsigned char tile, int kind, const char *frame)
 {
+    if (Effects::IsHidden(Effects::DOTS))
+        return;
     MomongaSprite *sprite = CBridge::GetInstance()->m_pPellets;
     int index = sprite->GetFrameByName(frame);
     renderer->SetColor(Color(CStageData::GetInstance()->m_PelletColors[kind]));
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
+    for (int i = 0; i < GetMapSize(); i++) {
         if (m_pSettings->m_Vram[i] == tile) {
             Point place = VRAM2ScreenCoordinates(i);
-            sprite->PaintFrame(index, place.x, place.y, 0);
+            if (Camera::IsSeen(place.x, place.y, CBridge::GetInstance()->m_nTileSize))
+                sprite->PaintFrame(index, place.x, place.y, 0);
         }
     }
     renderer->SetColor(Color(Color::WHITE));
@@ -696,7 +805,7 @@ void CMaze::DrawPellets(Renderer *renderer)
 // 0x40c5e8: fruits in place of pellets; none of these stages has them
 void CMaze::DrawBonusFruits()
 {
-    for (int i = 0; i < CGameSettings::MAP_SIZE; i++) {
+    for (int i = 0; i < GetMapSize(); i++) {
         if (m_pSettings->m_Vram[i] == CProgressData::TILE_BONUS_FRUIT) {
             Point place = VRAM2ScreenCoordinates(i);
             CBridge::GetInstance()->m_pFruits->PaintFrame(m_pSettings->m_nFruitFrame, place.x, place.y, 0);
@@ -724,8 +833,10 @@ void CMaze::DrawNestDoor(Renderer *, bool closed, bool blink)
 {
     CBridge *bridge = CBridge::GetInstance();
     const CStageData::Place &door = CStageData::GetInstance()->m_NestDoor;
+    int cameraX, cameraY;
+    Camera::GetOffset(cameraX, cameraY);
     GamePage *page = (GamePage *)PacManTEWindow::GetInstance()->GetGameInstance()->GetPageFromHistory(GamePage::CD);
     MazeWidget *widget = page == nullptr ? nullptr : blink ? page->m_pBlinkMazeWidget : page->m_pMazeWidget;
     if (widget != nullptr)
-        widget->DrawNestDoor(bridge->m_nMazeX + door.x * bridge->m_nTileSize, bridge->m_nMazeY + door.y * bridge->m_nTileSize, closed);
+        widget->DrawNestDoor(bridge->m_nMazeX + door.x * bridge->m_nTileSize - cameraX, bridge->m_nMazeY + door.y * bridge->m_nTileSize - cameraY, closed);
 }

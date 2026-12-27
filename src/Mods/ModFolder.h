@@ -25,6 +25,10 @@ public:
     static bool GetMazeName(int stage, std::string &name);      // without a stages.json the mazes come one after another
     static bool IsMaze(const char *name);                       // one of the folder's, and not one of the .apk's
     static bool LoadMaze(const char *name, Maze &maze);
+    static void SetMazeName(int stage, const std::string &name);        // for this game; a script's wish
+    static bool HasMaze(const std::string &name);
+    static bool ReadOwnFile(const std::string &folder, const std::string &name, std::string &data);     // a script's, in one of the folders of mods
+    static void WriteData(const std::string &script, const std::string &text);      // what a script keeps
     static bool WriteOriginals(const std::string &folder);      // the game's own mazes and stages, as a start for new ones
 
     static void Log(const std::string &text);                   // a line in mods\log.txt
@@ -39,6 +43,7 @@ private:
     static std::string m_sStages;
     static std::vector<std::string> m_Scripts;      // the files' names
     static std::map<std::string, std::string> m_Mazes;      // the files' names and texts, in the order of their names
+    static std::map<int, std::string> m_Wishes;             // by the stage
     static std::string m_sErrors;
     static size_t m_nLogSize;
 };

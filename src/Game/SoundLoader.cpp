@@ -13,7 +13,7 @@ using NamcoWorks::System::Resources::ResourceManager;
 SoundLoader *SoundLoader::m_pInstance;
 
 // 0x3aaa44
-SoundLoader::SoundLoader() : m_Sounds(), m_pDevice(AudioDevice::Open(&m_Mixer))
+SoundLoader::SoundLoader() : m_Sounds(), m_nOwn(0), m_pDevice(AudioDevice::Open(&m_Mixer))
 {
     m_pInstance = this;
 }
@@ -39,6 +39,7 @@ void SoundLoader::LoadSounds()
         { SOUND_START, 0x2c, false, 1.0f },
         { SOUND_DIE, 0x1e, false, 1.0f },
         { SOUND_EAT_CYCLE, 0x20, true, 1.0f },
+        { SOUND_EAT_FAT, 0x20, true, 1.0f },
         { SOUND_SIREN, 0x27, true, 0.75f },
         { SOUND_SIREN + 1, 0x28, true, 0.75f },
         { SOUND_SIREN + 2, 0x29, true, 0.75f },
@@ -68,6 +69,7 @@ void SoundLoader::LoadSounds()
         if (item != nullptr && item->m_pData != nullptr)
             m_Mixer.Load(sound.m_nSound, item->m_pData->m_pData, (size_t)item->m_pData->m_nDataSize, sound.m_bLoop, sound.m_fVolume);
     }
+    m_Mixer.SetPitch(SOUND_EAT_FAT, 0.7f);
 }
 
 // 0x2cad78. (In the game everyone who plays a sound looks at the options first.)
@@ -90,17 +92,29 @@ void SoundLoader::StopSound(int sound)
     m_Sounds[sound].m_eWanted = STATE_STOPPED;
 }
 
+void SoundLoader::Eat(bool fat)
+{
+    StopSound(fat ? SOUND_EAT_CYCLE : SOUND_EAT_FAT);
+    PlayIfSilent(fat ? SOUND_EAT_FAT : SOUND_EAT_CYCLE);
+}
+
+void SoundLoader::StopEating()
+{
+    StopSound(SOUND_EAT_CYCLE);
+    StopSound(SOUND_EAT_FAT);
+}
+
 // 0x2cae98
 void SoundLoader::StopAllSounds()
 {
-    for (int i = 0; i < SOUND_COUNT; i++)
+    for (int i = 0; i < SOUND_ALL; i++)
         StopSound(i);
 }
 
 // 0x2cbba4, with PauseSound (0x2cbb48)
 void SoundLoader::PauseSounds()
 {
-    for (int i = 0; i < SOUND_COUNT; i++) {
+    for (int i = 0; i < SOUND_ALL; i++) {
         if (IsSoundPlaying(i))
             m_Sounds[i].m_eWanted = STATE_PAUSED;
     }
@@ -109,7 +123,7 @@ void SoundLoader::PauseSounds()
 // 0x2cbc5c, with ResumeSound (0x2cbc00)
 void SoundLoader::ResumePausedSounds()
 {
-    for (int i = 0; i < SOUND_COUNT; i++) {
+    for (int i = 0; i < SOUND_ALL; i++) {
         if (IsSoundPaused(i))
             m_Sounds[i].m_eWanted = STATE_RESUMED;
     }
@@ -132,7 +146,7 @@ void SoundLoader::PreUpdate(int ticks)
 {
     if (m_pDevice == nullptr)
         m_Mixer.Skip(ticks);
-    for (int i = 0; i < SOUND_COUNT; i++) {
+    for (int i = 0; i < SOUND_ALL; i++) {
         if (m_Sounds[i].m_eState == STATE_PLAYING && !m_Mixer.IsPlaying(i))
             m_Sounds[i].m_eState = m_Sounds[i].m_eWanted = STATE_STOPPED;
     }
@@ -141,7 +155,7 @@ void SoundLoader::PreUpdate(int ticks)
 // 0x2eeba4
 void SoundLoader::PostUpdate()
 {
-    for (int i = 0; i < SOUND_COUNT; i++) {
+    for (int i = 0; i < SOUND_ALL; i++) {
         Sound &sound = m_Sounds[i];
         if (sound.m_eWanted == STATE_RESUMED) {
             m_Mixer.Resume(i);
@@ -156,4 +170,39 @@ void SoundLoader::PostUpdate()
         }
         sound.m_eState = sound.m_eWanted;
     }
+}
+
+// ---------------------------------------------------------------- new: for scripts
+
+int SoundLoader::LoadOwn(const std::string &data)
+{
+    int sound = SOUND_OWN + m_nOwn;
+    if (sound == SOUND_ALL || !m_Mixer.Load(sound, (const unsigned char *)data.data(), data.size(), false, 1.0f))
+        return -1;
+    m_nOwn = m_nOwn + 1;
+    return sound;
+}
+
+void SoundLoader::UnloadOwn()
+{
+    for (int i = 0; i < m_nOwn; i++) {
+        m_Mixer.Unload(SOUND_OWN + i);
+        m_Sounds[SOUND_OWN + i] = Sound();
+    }
+    m_nOwn = 0;
+}
+
+void SoundLoader::SetVolume(int sound, float volume)
+{
+    m_Mixer.SetVolume(sound, volume);
+}
+
+void SoundLoader::SetLoop(int sound, bool loop)
+{
+    m_Mixer.SetLoop(sound, loop);
+}
+
+void SoundLoader::SetPitch(int sound, float pitch)
+{
+    m_Mixer.SetPitch(sound, pitch);
 }

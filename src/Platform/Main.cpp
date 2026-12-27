@@ -9,6 +9,7 @@
 #include "Game/App.h"
 #include "Game/PacManTEWindow.h"
 #include "Mods/ModFolder.h"
+#include "Mods/Scripts.h"
 #include "NamcoWorks/Grin/InputEvents.h"
 #include "NamcoWorks/System/Configuration/DeviceProfile.h"
 #include "NamcoWorks/System/Kernel/Root.h"
@@ -102,11 +103,15 @@ static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPA
         }
         return 0;
     case WM_KEYDOWN:
-        if ((lParam & (1 << 30)) == 0)      // not a repeat
+        if ((lParam & (1 << 30)) == 0 && !Scripts::OnKey((int)wParam, true))      // not a repeat
             SendKey(wParam, true);
         return 0;
     case WM_KEYUP:
-        SendKey(wParam, false);
+        if (!Scripts::OnKey((int)wParam, false))
+            SendKey(wParam, false);
+        return 0;
+    case WM_KILLFOCUS:
+        Scripts::ForgetKeys();
         return 0;
     case WM_ERASEBKGND:
         return 1;

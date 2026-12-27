@@ -105,7 +105,7 @@ public:
     Maze();
     bool Load(const NamcoWorksApi::Types::String &fileName);
     void Decorate();
-    void Render(NamcoWorks::System::Rendering::Renderer *renderer);
+    void Render(NamcoWorks::System::Rendering::Renderer *renderer, int left = 0, int top = 0, int width = 0, int height = 0);
 
 private:
     void LoadTiles(TiXmlElement *tiles);

@@ -17,9 +17,12 @@ struct TTask
 struct CGameSettings
 {
     enum {
-        MAP_COLUMNS = 32,
+        MAP_COLUMNS = 32,   // of the game's own mazes, in a saved game
         MAP_ROWS = 35,      // the map goes down a column first
-        MAP_SIZE = MAP_COLUMNS * MAP_ROWS
+        MAP_SIZE = MAP_COLUMNS * MAP_ROWS,
+        MOST_COLUMNS = 84,  // of a player's own maze: three times as many
+        MOST_ROWS = 93,
+        MOST_MAP_SIZE = (MOST_COLUMNS + 4) * (MOST_ROWS + 4)
     };
 
     int m_nScore;                               // 0x0004
@@ -37,8 +40,8 @@ struct CGameSettings
     CPuckmanAI m_Puckman;                       // 0x0820
     CGhostAI *m_pGhosts;                        // 0x08b8: four, CGameLoop's
     CFruitAI *m_pFruit;                         // 0x1c58: CGameLoop's
-    unsigned char m_PlayerPellets[MAP_SIZE];    // 0x2150: the pellets that are left, and roads
-    unsigned char m_Vram[MAP_SIZE];             // 0x25cc: what is shown: walls, roads and pellets
+    unsigned char m_PlayerPellets[MOST_MAP_SIZE];   // 0x2150: the pellets that are left, and roads
+    unsigned char m_Vram[MOST_MAP_SIZE];            // 0x25cc: what is shown: walls, roads and pellets
     int m_nChanges[7];                          // 0x25b0: when the monsters turn to rest or chase
     int m_nChange;                              // 0x2a2c: how many of them are over; they rest before an odd one
     int m_nChangeTime;                          // 0x2a30

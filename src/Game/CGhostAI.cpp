@@ -10,6 +10,8 @@
 
 enum { NO_REST = -666 };        // m_Rest's, in a maze without power pellets
 
+bool CGhostAI::m_bReturnToView = true;
+
 // 0x2c6e60
 CGhostAI::CGhostAI() : m_nGhost(0), m_nX(0), m_nY(0), m_Next(), m_Step(), m_NextStep(), m_Tile(), m_nDirection(0),
       m_nNextDirection(0), m_WaysTaken(), m_Rest{NO_REST, NO_REST}, m_pMaze(nullptr)
@@ -102,8 +104,8 @@ void CGhostAI::Move()
         MoveMiddle();
         return;
     }
-    m_nX = (m_nX + m_Step.x + CMaze::WIDTH) % CMaze::WIDTH;
-    m_nY = (m_nY + m_Step.y + CMaze::HEIGHT) % CMaze::HEIGHT;
+    m_nX = (m_nX + m_Step.x + CMaze::GetWidth()) % CMaze::GetWidth();
+    m_nY = (m_nY + m_Step.y + CMaze::GetHeight()) % CMaze::GetHeight();
     m_Tile = CMaze::Pos2TilePos(m_nX, m_nY);
 }
 
@@ -124,8 +126,8 @@ void CGhostAI::WrapNextTile(int &tile, int count, int directionAtFirst, int dire
 // 0x2c6edc: in the middle of a cell. The way out of it is known; the way out of the next one is chosen now.
 void CGhostAI::MoveMiddle()
 {
-    WrapNextTile(m_Next.x, CGameSettings::MAP_COLUMNS, CStageData::DIRECTION_LEFT, CStageData::DIRECTION_RIGHT);
-    WrapNextTile(m_Next.y, CGameSettings::MAP_ROWS, CStageData::DIRECTION_DOWN, CStageData::DIRECTION_UP);
+    WrapNextTile(m_Next.x, CMaze::GetMapColumns(), CStageData::DIRECTION_LEFT, CStageData::DIRECTION_RIGHT);
+    WrapNextTile(m_Next.y, CMaze::GetMapRows(), CStageData::DIRECTION_DOWN, CStageData::DIRECTION_UP);
     bool tunnel = CMaze::CheckWrapAround(m_Next.x, m_Next.y) != 0;
     if (m_bTurnRound) {
         m_bTurnRound = false;
@@ -134,22 +136,26 @@ void CGhostAI::MoveMiddle()
     m_nDirection = m_nNextDirection;
     m_Step = m_NextStep;
     m_Next = { m_Next.x + m_Step.x, m_Next.y + m_Step.y };
-    m_nX = (m_nX + m_Step.x + CMaze::WIDTH) % CMaze::WIDTH;
-    m_nY = (m_nY + m_Step.y + CMaze::HEIGHT) % CMaze::HEIGHT;
+    m_nX = (m_nX + m_Step.x + CMaze::GetWidth()) % CMaze::GetWidth();
+    m_nY = (m_nY + m_Step.y + CMaze::GetHeight()) % CMaze::GetHeight();
     m_Tile = CMaze::Pos2TilePos(m_nX, m_nY);
-    if (!m_bPanic)
+    if (!m_bPanic) {
         GhostMoveInNormalState();
-    else if (!tunnel && m_eDead == DEAD_NOT)
-        SetNextDirection(m_pMaze->CalcRandomPath(m_Next, m_nNextDirection));
-    else if (!tunnel)
+    } else if (!tunnel && m_eDead == DEAD_NOT) {
+        int back = m_bReturnToView ? m_pMaze->FindWayIntoView(m_Next, false) : -1;
+        SetNextDirection(back != -1 ? back : m_pMaze->CalcRandomPath(m_Next, m_nNextDirection));
+    } else if (!tunnel) {
         SetNextDirection(m_pMaze->CalcPath(m_Next, m_nNextDirection, m_pMaze->m_GhostStarts[BLINKY].m_Tile, false, m_WaysTaken));
+    }
 }
 
 // 0x2c9070: to its resting place or, most of the time, after her: Blinky to where she is, Pinky four cells ahead of her,
 // Inky to the other side of the place two cells ahead of her, as seen from Blinky, and Clyde to her, until he is near
 void CGhostAI::GhostMoveInNormalState()
 {
-    static const CMaze::Point corners[COUNT] = {{4, -2}, {29, -2}, {4, 33}, {29, 33}};
+    int left = CMaze::GetMapColumns() - 3;
+    int bottom = CMaze::GetMapRows() - 2;
+    const CMaze::Point corners[COUNT] = {{4, -2}, {left, -2}, {4, bottom}, {left, bottom}};
     CGameSettings *settings = m_pMaze->m_pSettings;
     const CPuckmanAI &puckman = settings->m_Puckman;
     CMaze::Point target = { puckman.m_nTileX, puckman.m_nTileY };
@@ -165,7 +171,12 @@ void CGhostAI::GhostMoveInNormalState()
         const CMaze::Point &blinky = settings->m_pGhosts[BLINKY].m_Next;
         target = { (target.x + puckman.m_nStepX * 2) * 2 - blinky.x, (target.y + puckman.m_nStepY * 2) * 2 - blinky.y };
     }
-    SetNextDirection(m_pMaze->CalcPath(m_Next, m_nNextDirection, target, true, nullptr));
+    // new: a script can change the target, or choose; else one that is not seen comes back first
+    CMaze::Point usual = target;
+    int way = Scripts::ChooseWay(m_nGhost, m_Next, m_nNextDirection, target);
+    if (way == -1 && m_bReturnToView && target.x == usual.x && target.y == usual.y)
+        way = m_pMaze->FindWayIntoView(m_Next, true);
+    SetNextDirection(way != -1 ? way : m_pMaze->CalcPath(m_Next, m_nNextDirection, target, true, nullptr));
 }
 
 // ---------------------------------------------------------------- the nest
@@ -281,7 +292,7 @@ void CGhostAI::Draw()
     static const float BLINK_STEPS = 232.56f;
     CGameSettings *settings = m_pMaze->m_pSettings;
     CBridge *bridge = CBridge::GetInstance();
-    if (!CanGetUpdate() || m_nX < 10 || 246 <= m_nX)
+    if (!CanGetUpdate() || Effects::IsHidden(m_nGhost) || m_nX < 10 || CMaze::GetWidth() - 10 <= m_nX)
         return;
     CMaze::Point place = CMaze::WorldToScreenCoordinates(m_nX, m_nY);
     if (m_eDead == DEAD_NOT && settings->m_nKillPhase != 0 && settings->m_nKiller == m_nGhost + 1) {

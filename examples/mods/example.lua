@@ -1,340 +1,121 @@
--- Madness. It uses every function that a script can have or call; docs/MODDING.md describes them all.
---
--- The picture spins, bends and changes its colours all the time. If that makes you dizzy, or you are sensitive to moving
--- patterns, set PICTURE to 0: everything else goes on without it.
+-- Help for large mazes: a small map, and an arrow to the last dots. docs/MODDING.md describes all that a script can do; the mod in
+-- examples/madness uses everything there is.
 
-local PICTURE = 1               -- 0 to 1: how much the picture is bent
-local REALITY_TIME = 9000       -- milliseconds
+local SMALLEST, LARGEST = 0.08, 0.25    -- the size of a cell on the map
+local DOTS = {                  -- and how those of a maze look on it
+    dot = { size = 0.5, color = "#d8d0b0" },
+    fast = { size = 0.8, color = "#8ae6ff" },
+    fat = { size = 1, color = "#c08a20" },
+    power = { size = 2, color = "#ffffff" },
+}
+local COLORS = { blinky = "#ff2020", pinky = "#ffb8ff", inky = "#20ffff", clyde = "#ffb852" }
+local show_map = true
 
-local MONSTERS = { "blinky", "pinky", "inky", "clyde" }
-local FRUITS = { "cherries", "strawberry", "peach", "apple", "pretzel", "pear", "banana" }
-
-local clock = 0                 -- milliseconds since the game began
-local reality, reality_ends     -- the one that goes on, and until when
-local eaten = 0                 -- dots, in all stages
-local caught = 0                -- monsters since the last power pellet
-local mercy = true              -- one more life when the last one begins, once in a game
-local rush = true               -- all monsters are let out at once
-local alarms = {}               -- when the things that come again and again are next
-
-local function pick(list)
-    return list[math.random(#list)]
+function on_stage(stage)
+    local columns, rows = game.size()
+    if columns > 28 or rows > 31 then
+        game.set_stage(stage, "few_dots_at", 20)        -- Blinky stays patient for longer
+        game.show_text("M: MAP", 3)
+    end
 end
 
--- up and down between -1 and 1, once in so many seconds
-local function swing(seconds)
-    return math.sin(clock / 1000 / seconds * 2 * math.pi)
-end
-
-local function is_near(a, b, distance)
-    return math.abs(a.x - b.x) + math.abs(a.y - b.y) <= distance
-end
-
--- in a tunnel they are outside of the maze for a moment
-local function is_inside(place)
-    return place.x >= 1 and place.x <= 28 and place.y >= 1 and place.y <= 31
-end
-
-local function give_life()
-    if game.lives() < 9 then
+-- each fruit gives a life in a large maze
+function on_fruit_eaten(name, points)
+    local columns, rows = game.size()
+    if (columns > 28 or rows > 31) and game.lives() < 9 then
         game.set_lives(game.lives() + 1)
         game.play_sound("extra_life")
     end
 end
 
------------------------------------------------------------------- what is said
-
-local THINGS = { "THE MAZE", "YOUR SHADOW", "TUESDAY", "THE LAST DOT", "A SMALL MOON", "THE LEFT WALL", "NOBODY", "THE NUMBER 7", "HER BOW", "THE SOUP" }
-local DEEDS = { "HAS EATEN", "REMEMBERS", "IS MADE OF", "OWES MONEY TO", "IS SECRETLY", "APOLOGISES TO", "WAS ALWAYS", "DREAMS OF", "WALKS THROUGH" }
-
-local function say_something()
-    game.show_text(pick(THINGS) .. " " .. pick(DEEDS) .. " " .. pick(THINGS), 2.5)
-end
-
------------------------------------------------------------------- realities: one follows another
-
-local function all_look_like(picture)
-    for _, name in ipairs(MONSTERS) do
-        game.set_disguise(name, picture)
+function on_key(key, pressed)
+    if key == "m" and pressed then
+        show_map = not show_map
+        return true             -- the game does not get this key
     end
 end
 
--- view is asked in every frame, start once
-local REALITIES = {
-    {
-        title = "THE FLOOR IS BREATHING",
-        view = function() return { wave = 0.7, zoom = 0.95 + 0.1 * swing(4), colors = 0.4 } end,
-    },
-    {
-        title = "LEFT IS ONLY A RUMOUR",
-        view = function() return { stretch_x = -1, twist = 40 * swing(5) } end,
-    },
-    {
-        title = "YOU HAVE ALREADY BEEN HERE",
-        view = function() return { echo = 0.9, angle = 25 * swing(7), colors = 0.6 } end,
-    },
-    {
-        title = "THERE WERE ALWAYS NINE OF YOU",
-        view = function() return { copies = 3, zoom = 1.1, angle = 10 * swing(6) } end,
-        start = function() all_look_like("player") end,
-    },
-    {
-        title = "THE DRAIN IS OPEN",
-        view = function() return { twist = 330 * swing(8), colors = 1, echo = 0.6 } end,
-    },
-    {
-        title = "DOWN HAS RESIGNED",
-        view = function() return { angle = 180, wave = 0.2 } end,
-        start = function() game.set_controls("reversed") end,
-    },
-    {
-        title = "LUNCH IS HUNTING YOU",
-        view = function() return { wave = 0.4, stretch_y = 0.8 + 0.2 * swing(3), colors = 0.8 } end,
-        start = function()
-            for _, name in ipairs(MONSTERS) do
-                game.set_disguise(name, pick(FRUITS))
-            end
-        end,
-    },
-    {
-        title = "YOU ARE THE MONSTER NOW",
-        view = function() return { angle = 90, zoom = 0.85, echo = 0.5 } end,
-        start = function()
-            game.set_controls("turned")
-            game.set_disguise("player", "blinky")
-            all_look_like("player")
-        end,
-    },
-    {
-        title = "TIME IS A PRETZEL",
-        view = function() return { angle = clock / 40, zoom = 0.75, colors = 0.5 } end,
-        speed = function() return 1.1 + 0.7 * swing(4) end,
-    },
-    {
-        title = "PLEASE STAY CALM",
-        view = function()
-            return { angle = 60 * swing(9), zoom = 1 + 0.2 * swing(5), wave = 0.8, twist = 150 * swing(7), colors = 1, echo = 0.8, copies = 2 }
-        end,
-        speed = function() return 1.3 + 0.3 * swing(3) end,
-        start = function()
-            game.set_disguise("player", "eyes")
-            for _, name in ipairs(MONSTERS) do
-                game.set_disguise(name, pick(MONSTERS))
-            end
-        end,
-    },
-}
-
-local USUAL = { angle = 0, zoom = 1, wave = 0, twist = 0, colors = 0, echo = 0, stretch_x = 1, stretch_y = 1 }
-local shown = {}
-for name, value in pairs(USUAL) do
-    shown[name] = value
-end
-
-local function next_reality()
-    local last = reality
-    repeat
-        reality = pick(REALITIES)
-    until reality ~= last
-    reality_ends = clock + REALITY_TIME
-    game.set_controls("normal")
-    game.set_speed(1)
-    game.set_disguise("player")
-    all_look_like(nil)
-    if reality.start then
-        reality.start()
+-- an arrow beside her to the nearest dot, when only a few are left
+function on_draw()
+    if game.dots_left() > 15 or game.dots_left() == 0 then
+        return
     end
-    game.show_text(reality.title, 3)
-    game.play_sound("bonus")
-    print("reality: " .. reality.title)
-end
-
--- the picture flows from one reality into the next
-local function bend(milliseconds)
-    local wanted = reality.view()
-    local share = math.min(1, milliseconds / 700)
-    for name, usual in pairs(USUAL) do
-        local target = usual + ((wanted[name] or usual) - usual) * PICTURE
-        shown[name] = shown[name] + (target - shown[name]) * share
-    end
-    shown.phase = clock / 12000
-    shown.copies = PICTURE > 0.5 and wanted.copies or 1
-    game.set_view(shown)
-    if reality.speed then
-        game.set_speed(reality.speed())
-    end
-end
-
------------------------------------------------------------------- space
-
--- the dots go for walks. Each stays one dot, so the stage can still be cleared.
-local function walk_dots()
-    for _ = 1, 40 do
-        local x, y = math.random(2, 27), math.random(2, 30)
-        local kind = game.get_cell(x, y)
-        local step = pick({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } })
-        local to_x, to_y = x + step[1], y + step[2]
-        if kind ~= "wall" and kind ~= "road" and to_x >= 2 and to_x <= 27 and to_y >= 2 and to_y <= 30 and game.get_cell(to_x, to_y) == "road" then
-            game.set_cell(to_x, to_y, kind)
-            game.set_cell(x, y, "road")
-        end
-    end
-end
-
--- she and a monster change places
-local function swap()
-    local name = pick(MONSTERS)
-    local monster = game.monster(name)          -- nil when the maze has fewer
     local player = game.player()
-    if monster and is_inside(monster) and is_inside(player) and not is_near(monster, player, 4)
-        and game.move_monster(name, player.x, player.y) then
-        if not game.move_player(monster.x, monster.y) then
-            game.move_monster(name, monster.x, monster.y)
-        end
-        game.show_text("EXCUSE ME", 1.5)
-        game.play_sound("monster")
-    end
-end
-
--- each monster is somewhere else, but not beside her
-local function scatter()
-    local player = game.player()
-    for _, name in ipairs(MONSTERS) do
-        local place = { x = math.random(2, 27), y = math.random(2, 30) }
-        if not is_near(place, player, 8) and game.move_monster(name, place.x, place.y) then
-            game.turn_monster(name)
+    local columns, rows = game.size()
+    local best, way
+    for y = 1, rows do
+        for x = 1, columns do
+            local cell = game.get_cell(x, y)
+            if cell ~= "wall" and cell ~= "road" and player.x >= 1 and player.x <= columns and player.y >= 1 and player.y <= rows then
+                local direction, length = game.find_way(player.x, player.y, x, y)
+                if direction and (not best or length < best) then
+                    best, way = length, direction
+                end
+            end
         end
     end
-end
-
------------------------------------------------------------------- stages and lives
-
-function on_stage(stage)
-    print("stage " .. stage .. ": " .. game.dots_left() .. " dots, " .. game.lives() .. " lives, " .. game.score() .. " points")
-    caught = 0
-    rush = true
-end
-
-function on_stage_cleared(stage)
-    game.add_score(1234 * stage)
-    game.set_controls("normal")
-end
-
-function on_life_lost(lives)
-    rush = true
-    if lives == 1 and mercy then
-        mercy = false
-        give_life()
-        game.show_text("THAT DID NOT HAPPEN", 3)
-    else
-        game.show_text("IT WAS LIKE THAT WHEN WE GOT HERE", 3)
+    local steps = { left = { -1, 0 }, right = { 1, 0 }, up = { 0, -1 }, down = { 0, 1 } }
+    if way then
+        for i = 1, 3 do
+            game.draw_box(player.x + steps[way][1] * (1 + i * 0.5) + 0.4, player.y + steps[way][2] * (1 + i * 0.5) + 0.4, 0.2, 0.2, { color = "#ffff66" })
+        end
     end
 end
 
-function on_game_over(score)
-    print("the maze is satisfied. " .. score .. " points")
-end
-
------------------------------------------------------------------- dots, monsters and fruits
-
--- a dot is worth as many points as the reality's name is long
-function on_dot(x, y, kind, points)
-    eaten = eaten + 1
-    if kind == "power" then
-        caught = 0
-        game.frighten(6)
+-- blue while it can be eaten, and white now and then when that is nearly over
+local function monster_color(name, monster)
+    if monster.state == "frightened" then
+        local left = game.get("power_left")
+        return left < 230 and left // 25 % 2 == 0 and "#ffffff" or "#4058ff"
     end
-    if eaten % 37 == 0 then
-        swap()
+    return COLORS[name]
+end
+
+-- the map, wherever there is room for it, however large the window is
+function on_draw_over()
+    local columns, rows = game.size()
+    game.set_visible("arrows", true)
+    if not show_map or (columns <= 28 and rows <= 31) then
+        return
     end
-    return reality and #reality.title * (kind == "dot" and 1 or 5) or points
-end
-
-function on_monster(name, state, before)
-    if state == "nest" and before == "eyes" then
-        game.release_monster(name)
+    local left, top, width, height = game.find_room(columns, rows)
+    if not left or width / columns < SMALLEST then
+        game.set_visible("arrows", false)       -- no room for both
+        left, top, width, height = game.find_room(columns, rows)
     end
-end
-
-function on_monster_caught(name, points)
-    caught = caught + 1
-    if caught == 3 then
-        game.calm()
-        game.show_text(name:upper() .. " WAS THE NICE ONE", 2)
-    elseif caught == 4 then
-        give_life()
+    if not left then
+        return
     end
-    return points + math.random(9) * 1111
-end
-
-local powers = {
-    cherries = function() game.frighten(4) end,
-    strawberry = scatter,
-    peach = swap,
-    apple = give_life,
-    pretzel = next_reality,
-    pear = walk_dots,
-    banana = function() game.frighten(10) end,
-}
-
-function on_fruit(name, points)
-    game.show_text("DO NOT TRUST THE " .. name:upper(), 2)
-end
-
-function on_fruit_eaten(name, points)
-    if powers[name] then
-        powers[name]()
+    local scale = math.min(width / columns, LARGEST)
+    left = left + (width - columns * scale) / 2
+    top = top + (height - rows * scale) / 2
+    local function mark(x, y, size, color)
+        game.draw_box(left + (x - 0.5) * scale - size / 2, top + (y - 0.5) * scale - size / 2, size, size, { color = color })
     end
-    return points * game.stage()
-end
-
-function on_fruit_left(name, points)
-    game.add_score(-#name)
-end
-
--- a monster that comes across the fruit takes it
-local function steal()
-    local fruit = game.fruit()                  -- nil when there is none
-    for _, name in ipairs(MONSTERS) do
+    game.draw_box(left - 0.1, top - 0.1, columns * scale + 0.2, rows * scale + 0.2, { color = "#5a5a8c" })
+    game.draw_box(left, top, columns * scale, rows * scale, { color = "#10102a" })
+    local camera_x, camera_y = game.camera()
+    game.draw_box(left + (camera_x - 1) * scale, top + (camera_y - 1) * scale, 28 * scale, 31 * scale, { color = "#8080c0", opacity = 0.35 })
+    for y = 1, rows do
+        for x = 1, columns do
+            local dot = DOTS[game.get_cell(x, y)]
+            if dot then
+                mark(x, y, dot.size * scale, dot.color)
+            end
+        end
+    end
+    local fruit = game.fruit()
+    if fruit then
+        mark(fruit.x, fruit.y, 2.8 * scale, "#50ff50")
+    end
+    for _, name in ipairs({ "blinky", "pinky", "inky", "clyde" }) do
         local monster = game.monster(name)
-        if fruit and monster and monster.state == "chasing" and is_near(monster, fruit, 1) then
-            game.hide_fruit()
-            game.show_text(name:upper() .. " HAS THE " .. fruit.name:upper() .. " NOW", 2)
-            return
+        if monster and monster.state == "eyes" then     -- two small ones
+            mark(monster.x - 0.9, monster.y, 1.1 * scale, "#ffffff")
+            mark(monster.x + 0.9, monster.y, 1.1 * scale, "#ffffff")
+        elseif monster then
+            mark(monster.x, monster.y, 2.5 * scale, monster_color(name, monster))
         end
     end
-end
-
------------------------------------------------------------------- time
-
--- runs something again and again, every so many milliseconds
-local function every(milliseconds, what)
-    alarms[what] = alarms[what] or clock + milliseconds
-    if clock >= alarms[what] then
-        alarms[what] = clock + milliseconds
-        what()
-    end
-end
-
-local function bring_fruit()
-    game.show_fruit(pick(FRUITS), math.random(99) * 111)
-end
-
-function on_tick(milliseconds)
-    clock = clock + milliseconds
-    if not reality or clock >= reality_ends then
-        next_reality()
-    end
-    bend(milliseconds)
-    if rush then
-        rush = false
-        for _, name in ipairs(MONSTERS) do
-            game.release_monster(name)
-        end
-    end
-    every(300, walk_dots)
-    every(5000, say_something)
-    every(7000, bring_fruit)
-    every(20000, scatter)
-    steal()
+    mark(game.player().x, game.player().y, 2.8 * scale, "#ffff00")
 end

@@ -101,6 +101,7 @@ static CProgressData::Stage ReadStage(const JSONValue &stage, const CProgressDat
         stage.GetInt("COFFEEBREAK_TYPE", 0),
         ReadFruits(stage, random, forAll.m_Fruits),
         ReadValues(stage.GetItem("FRUIT_SHOW_AFTER_X_EATEN_PELLETS"), forAll.m_FruitShownAfter),
+        stage.GetBool("FRUIT_FROM_NEST", forAll.m_bFruitFromNest),
     };
 }
 
@@ -144,6 +145,7 @@ void CProgressData::ParseProcessDataFile(const char *text)
         0,
         { { String(root.GetString("GLOBAL_FRUIT_NAME", "ID1_CHERRIES").c_str()), root.GetInt("GLOBAL_FRUIT_SCORE", 100) } },
         ReadValues(root.GetItem("GLOBAL_FRUIT_SHOW_AFTER_X_EATEN_PELLETS"), { 70, 170 }),
+        root.GetBool("GLOBAL_FRUIT_FROM_NEST", false),
     };
     m_bSmoothTiles = root.GetString("GLOBAL_TILESET_MODE", "CLASSIC") == "SMOOTH";
     m_nLoopStart = root.GetInt("MAZE_PER_STAGE_LOOP_FROM_ID", 0);
